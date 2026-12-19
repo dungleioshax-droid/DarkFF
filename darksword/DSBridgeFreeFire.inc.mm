@@ -216,11 +216,6 @@ static uint8_t ds_ff_read_u8(uint64_t address, uint8_t fallback = 0) {
 }
 
 static void ds_ff_clear_published(void) {
-    ds_ff_set_status("PID:%u CAM:0x%llx%s Raw:%d Vis:%d",
-                     g_dsffPid, g_dsffCameraMatrixOffset,
-                     g_dsffCameraMatrixTransposed ? "T" : "",
-                     rawCount, nextCount);
-
     os_unfair_lock_lock(&g_dsffSnapshotLock);
     g_dsffProjectedPlayerCount = 0;
     g_dsffPublishedEpoch = ++g_dsffMatchEpoch;
@@ -269,11 +264,6 @@ static bool ds_ff_has_render_source(void) {
 static int ds_ff_copy_projected_players(DSFFProjectedPlayer out[kDSFFMaxPlayers],
                                         uint64_t *epochOut) {
     if (!out) return -1;
-    ds_ff_set_status("PID:%u CAM:0x%llx%s Raw:%d Vis:%d",
-                     g_dsffPid, g_dsffCameraMatrixOffset,
-                     g_dsffCameraMatrixTransposed ? "T" : "",
-                     rawCount, nextCount);
-
     os_unfair_lock_lock(&g_dsffSnapshotLock);
     int count = MIN(MAX(g_dsffProjectedPlayerCount, 0), kDSFFMaxPlayers);
     if (count > 0) {
