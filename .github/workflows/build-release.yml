@@ -9,7 +9,6 @@ on:
 
 env:
   PKG_VERSION: ''
-  XCODE_VERSION: '15.4'
 
 permissions:
   contents: write
@@ -17,7 +16,7 @@ permissions:
 jobs:
   build:
     name: Build and upload DarkPubg IPA
-    runs-on: macos-14
+    runs-on: macos-15
 
     steps:
       - name: Checkout
@@ -25,10 +24,8 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Setup Xcode version
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: ${{ env.XCODE_VERSION }}
+      - name: Show Xcode version
+        run: xcodebuild -version
 
       - name: Setup build environment
         run: |
