@@ -26,8 +26,8 @@ jobs:
       - name: Build
         run: |
           xcodebuild clean build analyze \
-            -scheme DarkSpeed.Sim \
-            -project DarkSpeed.xcodeproj \
+            -scheme DarkPubg.Sim \
+            -project DarkPubg.xcodeproj \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
             ARCHS=arm64 \

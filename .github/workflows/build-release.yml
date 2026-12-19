@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    name: Build and upload DarkSpeed IPA
+    name: Build and upload DarkPubg IPA
     runs-on: macos-14
 
     steps:
@@ -40,27 +40,28 @@ jobs:
 
       - name: Collect symbols
         run: |
-          zip -qry packages/DarkSpeed_${{ env.PKG_VERSION }}_symbols.zip DarkSpeed.xcarchive/dSYMs
+          zip -qry packages/DarkPubg_${{ env.PKG_VERSION }}_symbols.zip DarkPubg.xcarchive/dSYMs
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: DarkSpeed_${{ env.PKG_VERSION }}
+          name: DarkPubg_${{ env.PKG_VERSION }}
           path: |
-            packages/DarkSpeed_*.ipa
+            packages/DarkPubg_*.ipa
 
       - name: Upload symbols
         uses: actions/upload-artifact@v4
         with:
-          name: DarkSpeed_${{ env.PKG_VERSION }}_symbols
+          name: DarkPubg_${{ env.PKG_VERSION }}_symbols
           path: |
-            packages/DarkSpeed_${{ env.PKG_VERSION }}_symbols.zip
+            packages/DarkPubg_${{ env.PKG_VERSION }}_symbols.zip
 
       - name: Upload release
-        uses: softprops/action-gh-release@v1
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.PKG_VERSION }}
           body_path: README.md
           files: |
-            packages/DarkSpeed_*.ipa
-            packages/DarkSpeed_${{ env.PKG_VERSION }}_symbols.zip
+            packages/DarkPubg_*.ipa
+            packages/DarkPubg_${{ env.PKG_VERSION }}_symbols.zip

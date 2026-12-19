@@ -142,4 +142,10 @@ iOSInjectionProject/
 **/xcshareddata/WorkspaceSettings.xcsettings
 
 # End of https://www.toptal.com/developers/gitignore/api/swift,macos,xcode
-n
+
+# Local dumps and build outputs
+DUMPFF/
+*.xcarchive/
+packages/
+__pycache__/
+.DS_Store
