@@ -6,7 +6,7 @@
 // file owns the hosted ESP overlay, floating menu, and display render loop.
 
 static BOOL ds_debug_user_address(uint64_t address) {
-    return address >= 0x100000000ULL && address < 0x1600000000ULL;
+    return address >= 0x100000000ULL && address < 0x8000000000ULL;
 }
 
 typedef struct {
@@ -692,6 +692,7 @@ static void ds_ff_esp_set_line(bool v);
 static void ds_ff_esp_set_health(bool v);
 static void ds_ff_esp_set_name_dist(bool v);
 static void ds_ff_esp_set_show_bots(bool v);
+static void ds_ff_copy_status(char *outBuf, size_t outCap);
 
 static NSString * const kDSFFEspEnabledKey = @"ff_esp_enabled";
 static NSString * const kDSFFEspBoxKey = @"ff_esp_box";
@@ -768,6 +769,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 @interface DSESPMenuViewController : UIViewController
 - (void)dsSetExpanded:(BOOL)expanded;
 - (void)dsApplyOrientation;
+- (void)dsRefreshStatus;
 - (BOOL)dsShouldAcceptHitView:(UIView *)hitView;
 @end
 
@@ -777,6 +779,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     UIButton *_toggleButton;
     UIButton *_closeButton;
     UILabel *_titleLabel;
+    UILabel *_statusLabel;
     UILabel *_espLabel;
     UISwitch *_espSwitch;
     UILabel *_boxLabel;
@@ -889,6 +892,15 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
            forControlEvents:UIControlEventTouchUpInside];
     [_panelView addSubview:_resetButton];
 
+    _statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _statusLabel.text = @"Waiting for Free Fire...";
+    _statusLabel.textColor = [UIColor colorWithRed:0.65 green:0.95 blue:0.80 alpha:0.95];
+    _statusLabel.font = [UIFont monospacedSystemFontOfSize:9.5 weight:UIFontWeightMedium];
+    _statusLabel.numberOfLines = 2;
+    _statusLabel.adjustsFontSizeToFitWidth = YES;
+    _statusLabel.minimumScaleFactor = 0.75;
+    [_panelView addSubview:_statusLabel];
+
     _toggleButton = [UIButton buttonWithType:UIButtonTypeSystem];
     _toggleButton.backgroundColor = [UIColor colorWithWhite:0.04 alpha:0.78];
     _toggleButton.tintColor = UIColor.whiteColor;
@@ -988,7 +1000,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     CGFloat boundsW = CGRectGetWidth(bounds);
     CGFloat boundsH = CGRectGetHeight(bounds);
     CGFloat panelW = MIN((CGFloat)230.0, MAX((CGFloat)200.0, boundsW - 28.0));
-    CGFloat panelH = 270.0;
+    CGFloat panelH = 300.0;
     CGFloat defaultPanelY = MIN((CGFloat)64.0,
         MAX((CGFloat)10.0, boundsH - panelH - 10.0));
     CGPoint buttonAnchor = _hasButtonAnchor
@@ -1041,7 +1053,17 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         switches[i].frame = CGRectMake(pw - 62.0, y - 5.0, 51.0, 31.0);
     }
 
+    _statusLabel.frame = CGRectMake(13.0, CGRectGetHeight(pb) - 66.0, pw - 26.0, 26.0);
     _resetButton.frame = CGRectMake(13.0, CGRectGetHeight(pb) - 36.0, pw - 26.0, 27.0);
+}
+
+- (void)dsRefreshStatus {
+    if (!_statusLabel || !g_hostedMenuExpanded) return;
+    char buf[128] = {};
+    ds_ff_copy_status(buf, sizeof(buf));
+    if (buf[0] != '\0') {
+        _statusLabel.text = [NSString stringWithUTF8String:buf] ?: @"";
+    }
 }
 
 - (void)dsToggleTapped:(UIButton *)sender {
@@ -1560,6 +1582,9 @@ static void ds_hosted_consume_render_snapshot(bool fallback,
     [CATransaction setDisableActions:YES];
     ds_hosted_apply_orientation(ds_active_orientation());
     ds_hosted_apply_ff();
+    if (g_hostedMenuExpanded && g_hostedMenuViewController) {
+        [g_hostedMenuViewController dsRefreshStatus];
+    }
     [CATransaction commit];
 }
 
@@ -1778,12 +1803,6 @@ static void ds_hosted_overlay_frame(void) {
 
     DSHostedRenderSnapshot snapshot = {};
 
-    UIInterfaceOrientation activeOrientation = ds_active_orientation();
-    if (UIInterfaceOrientationIsPortrait(activeOrientation)) {
-        ds_hosted_publish_render_snapshot(snapshot);
-        return;
-    }
-
     ds_ff_tick();
     snapshot.ffRenderSourceReady = ds_ff_has_render_source();
 
@@ -1833,9 +1852,13 @@ static void ds_hosted_overlay_start(void) {
                               1 * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(g_hostedTimer, ^{
         if (g_hostedLayerReady.load(std::memory_order_acquire)) {
-            uint64_t pulse = g_hostedDisplayPulse.load(std::memory_order_acquire);
-            if (pulse == g_hostedConsumedDisplayPulse) return;
-            g_hostedConsumedDisplayPulse = pulse;
+            double now = CACurrentMediaTime();
+            double lastLink = g_hostedLastDisplayLinkTick.load(std::memory_order_relaxed);
+            if (lastLink > 0.0 && (now - lastLink) < 0.05) {
+                uint64_t pulse = g_hostedDisplayPulse.load(std::memory_order_acquire);
+                if (pulse == g_hostedConsumedDisplayPulse) return;
+                g_hostedConsumedDisplayPulse = pulse;
+            }
         }
         ds_hosted_overlay_frame();
     });

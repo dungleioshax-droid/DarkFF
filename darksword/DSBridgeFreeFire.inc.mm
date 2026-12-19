@@ -11,6 +11,9 @@ extern "C" int proc_regionfilename(pid_t pid, uint64_t address,
 static const char * const kDSFFTargetProcessNames[] = {
     "freefireth",
     "freefiremax",
+    "FreeFire",
+    "FreeFireMAX",
+    "freefire",
     "com.dts.freefireth",
     "com.dts.freefiremax",
 };
@@ -97,9 +100,34 @@ static bool g_dsffRegionsReady = false;
 static uint64_t g_dsffCachedNativeCamera = 0;
 static uint64_t g_dsffCameraMatrixOffset = 0x100ULL;
 static bool g_dsffCameraMatrixIsPair = false;
+static bool g_dsffCameraMatrixTransposed = false;
+static bool g_dsffCameraMatrixVerifiedWithLocal = false;
 static bool g_dsffCameraMatrixDetected = false;
 static uint64_t g_dsffMatchEpoch = 1;
 static uint64_t g_dsffLastMatchPtr = 0;
+
+// Diagnostic status (written by bridge queue, read by menu on main thread)
+static os_unfair_lock g_dsffStatusLock = OS_UNFAIR_LOCK_INIT;
+static char g_dsffStatusBuf[128] = "Waiting for Free Fire...";
+
+static void ds_ff_set_status(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void ds_ff_set_status(const char *fmt, ...) {
+    char tmp[128] = {};
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(tmp, sizeof(tmp), fmt, ap);
+    va_end(ap);
+    os_unfair_lock_lock(&g_dsffStatusLock);
+    strlcpy(g_dsffStatusBuf, tmp, sizeof(g_dsffStatusBuf));
+    os_unfair_lock_unlock(&g_dsffStatusLock);
+}
+
+static void ds_ff_copy_status(char *outBuf, size_t outCap) {
+    if (!outBuf || outCap == 0) return;
+    os_unfair_lock_lock(&g_dsffStatusLock);
+    strlcpy(outBuf, g_dsffStatusBuf, outCap);
+    os_unfair_lock_unlock(&g_dsffStatusLock);
+}
 
 // Shared projected player snapshot (written by bridge queue, read by main thread)
 static os_unfair_lock g_dsffSnapshotLock = OS_UNFAIR_LOCK_INIT;
@@ -188,6 +216,11 @@ static uint8_t ds_ff_read_u8(uint64_t address, uint8_t fallback = 0) {
 }
 
 static void ds_ff_clear_published(void) {
+    ds_ff_set_status("PID:%u CAM:0x%llx%s Raw:%d Vis:%d",
+                     g_dsffPid, g_dsffCameraMatrixOffset,
+                     g_dsffCameraMatrixTransposed ? "T" : "",
+                     rawCount, nextCount);
+
     os_unfair_lock_lock(&g_dsffSnapshotLock);
     g_dsffProjectedPlayerCount = 0;
     g_dsffPublishedEpoch = ++g_dsffMatchEpoch;
@@ -199,6 +232,7 @@ static void ds_ff_clear_live_before_unmap(void) {
     ds_ff_clear_published();
     g_dsffCachedNativeCamera = 0;
     g_dsffCameraMatrixDetected = false;
+    g_dsffCameraMatrixVerifiedWithLocal = false;
 }
 
 static void ds_ff_stop_proc_watcher(void) {
@@ -219,7 +253,9 @@ static void ds_ff_detach(bool targetAlive) {
     g_dsffRegionsReady = false;
     g_dsffCachedNativeCamera = 0;
     g_dsffCameraMatrixDetected = false;
+    g_dsffCameraMatrixVerifiedWithLocal = false;
     g_dsffLastMatchPtr = 0;
+    ds_ff_set_status("Waiting for Free Fire...");
 }
 
 static void ds_ff_overlay_reset(void) {
@@ -233,6 +269,11 @@ static bool ds_ff_has_render_source(void) {
 static int ds_ff_copy_projected_players(DSFFProjectedPlayer out[kDSFFMaxPlayers],
                                         uint64_t *epochOut) {
     if (!out) return -1;
+    ds_ff_set_status("PID:%u CAM:0x%llx%s Raw:%d Vis:%d",
+                     g_dsffPid, g_dsffCameraMatrixOffset,
+                     g_dsffCameraMatrixTransposed ? "T" : "",
+                     rawCount, nextCount);
+
     os_unfair_lock_lock(&g_dsffSnapshotLock);
     int count = MIN(MAX(g_dsffProjectedPlayerCount, 0), kDSFFMaxPlayers);
     if (count > 0) {
@@ -310,7 +351,7 @@ static uint64_t ds_ff_find_unity_framework_base(uint64_t vmMap, uint32_t pid) {
     // First pass: check proc_regionfilename if available (very fast).
     char pathBuf[1024];
     for (const DSDebugVMRegion &region : regions) {
-        if (region.end - region.start < 0x10000ULL) continue;
+        if (region.end - region.start < 0x100000ULL) continue;
         memset(pathBuf, 0, sizeof(pathBuf));
         if (proc_regionfilename((pid_t)pid, region.start, pathBuf, sizeof(pathBuf) - 1) > 0) {
             if (strstr(pathBuf, "UnityFramework") != NULL) {
@@ -321,11 +362,23 @@ static uint64_t ds_ff_find_unity_framework_base(uint64_t vmMap, uint32_t pid) {
         }
     }
 
-    // Second pass: scan Mach-O MH_DYLIB headers directly in memory.
-    for (const DSDebugVMRegion &region : regions) {
-        if (region.end - region.start < 0x10000ULL) continue;
-        if (ds_ff_is_unity_framework_header(vmMap, region.start)) {
-            return region.start;
+    // Second pass: scan Mach-O MH_DYLIB headers by descending region size.
+    // UnityFramework __TEXT is >64 MB, so checking large regions first finds it
+    // in 1-2 page maps without thrashing the shared-page cache.
+    static const uint64_t kMinSizes[] = {
+        0x4000000ULL, // >= 64 MB
+        0x1000000ULL, // >= 16 MB
+        0x0100000ULL, // >= 1 MB
+    };
+    for (size_t pass = 0; pass < sizeof(kMinSizes) / sizeof(kMinSizes[0]); pass++) {
+        uint64_t minSize = kMinSizes[pass];
+        uint64_t maxSize = (pass == 0) ? UINT64_MAX : kMinSizes[pass - 1];
+        for (const DSDebugVMRegion &region : regions) {
+            uint64_t sz = region.end - region.start;
+            if (sz < minSize || sz >= maxSize) continue;
+            if (ds_ff_is_unity_framework_header(vmMap, region.start)) {
+                return region.start;
+            }
         }
     }
     return 0;
@@ -358,27 +411,39 @@ static bool ds_ff_ensure_attached(void) {
         proc = proc_find_by_name(kDSFFTargetProcessNames[i]);
         if (ds_isvalid(proc)) break;
     }
-    if (!ds_isvalid(proc)) return false;
+    if (!ds_isvalid(proc)) {
+        ds_ff_set_status("No Free Fire process found");
+        return false;
+    }
 
     uint32_t pid = off_proc_p_pid ? ds_kread32(proc + off_proc_p_pid) : 0;
-    if (!pid || !ds_pid_alive_userspace((pid_t)pid)) return false;
+    if (!pid || !ds_pid_alive_userspace((pid_t)pid)) {
+        ds_ff_set_status("FF pid invalid");
+        return false;
+    }
 
     uint64_t task = proc_task(proc);
     uint64_t vmMap = ds_isvalid(task) && off_task_map ? ds_kreadptr(task + off_task_map) : 0;
-    if (!ds_isvalid(vmMap)) return false;
+    if (!ds_isvalid(vmMap)) {
+        ds_ff_set_status("PID:%u vmMap failed", pid);
+        return false;
+    }
 
     ds_debug_set_pre_unmap_hook(ds_ff_clear_live_before_unmap);
     if (!ds_debug_shmem_claim_target(DSDebugShmemOwner::FreeFire, (pid_t)pid, proc, vmMap)) {
+        ds_ff_set_status("PID:%u shmem claim failed", pid);
         return false;
     }
     if (!ds_debug_vm_regions_rebuild(vmMap, (pid_t)pid, YES)) {
         ds_debug_shmem_release_owner(DSDebugShmemOwner::FreeFire, YES);
+        ds_ff_set_status("PID:%u vm regions failed", pid);
         return false;
     }
 
     uint64_t ufBase = ds_ff_find_unity_framework_base(vmMap, pid);
     if (!ds_ff_valid(ufBase)) {
         ds_debug_shmem_release_owner(DSDebugShmemOwner::FreeFire, YES);
+        ds_ff_set_status("PID:%u UnityFramework not found", pid);
         return false;
     }
 
@@ -389,8 +454,10 @@ static bool ds_ff_ensure_attached(void) {
     g_dsffRegionsReady = true;
     g_dsffCachedNativeCamera = 0;
     g_dsffCameraMatrixDetected = false;
+    g_dsffCameraMatrixVerifiedWithLocal = false;
     g_dsffLastMatchPtr = 0;
     ds_ff_watch_target_pid(pid);
+    ds_ff_set_status("PID:%u UF:0x%llx", pid, ufBase);
     return true;
 }
 
@@ -489,20 +556,37 @@ static void ds_ff_mul_mat4(const float a[16], const float b[16], float out[16]) 
     }
 }
 
-static bool ds_ff_matrix_looks_valid(const float m[16]) {
-    bool nonZero = false;
+static void ds_ff_transpose_mat4(const float in[16], float out[16]) {
+    for (int c = 0; c < 4; c++) {
+        for (int r = 0; r < 4; r++) {
+            out[c * 4 + r] = in[r * 4 + c];
+        }
+    }
+}
+
+static bool ds_ff_vp_matrix_structural_ok(const float m[16]) {
     for (int i = 0; i < 16; i++) {
         if (!isfinite(m[i]) || fabsf(m[i]) > 1e6f) return false;
-        if (fabsf(m[i]) > 1e-4f) nonZero = true;
     }
-    if (!nonZero) return false;
-    // Perspective projection / VP matrices have non-zero W row (m[3], m[7], m[11], m[15])
-    float wNorm = fabsf(m[3]) + fabsf(m[7]) + fabsf(m[11]);
-    return wNorm > 1e-3f && wNorm < 100.0f;
+    // In a perspective ViewProjection (WorldToClip) column-major matrix,
+    // the W-row (m[3], m[7], m[11]) is +/- the unit camera forward vector.
+    float wLen = sqrtf(m[3] * m[3] + m[7] * m[7] + m[11] * m[11]);
+    if (!isfinite(wLen) || wLen < 0.85f || wLen > 1.15f) return false;
+
+    // Reject pure Projection matrices (which have zero translation in col 3: m[12], m[13], m[15] == 0).
+    float transMag = fabsf(m[12]) + fabsf(m[13]) + fabsf(m[15]);
+    if (transMag < 0.05f) return false;
+
+    // X and Y rows must have non-trivial scale (focal length).
+    float xLen = sqrtf(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
+    float yLen = sqrtf(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]);
+    if (xLen < 0.2f || xLen > 50.0f || yLen < 0.2f || yLen > 50.0f) return false;
+    return true;
 }
 
 static bool ds_ff_project_world_to_screen(const float vp[16], const DSFFVec3 &world,
-                                          float *outU, float *outV) {
+                                          float *outU, float *outV,
+                                          float *outClipW = NULL) {
     // Unity column-major Matrix4x4: clip = VP * (x, y, z, 1)
     float clipX = vp[0] * world.x + vp[4] * world.y + vp[8]  * world.z + vp[12];
     float clipY = vp[1] * world.x + vp[5] * world.y + vp[9]  * world.z + vp[13];
@@ -513,61 +597,123 @@ static bool ds_ff_project_world_to_screen(const float vp[16], const DSFFVec3 &wo
     float ndcY = clipY / clipW;
     if (!isfinite(ndcX) || !isfinite(ndcY)) return false;
 
+    if (outClipW) *outClipW = clipW;
     *outU = (ndcX + 1.0f) * 0.5f;
     *outV = (1.0f - ndcY) * 0.5f;
     return true;
 }
 
-static bool ds_ff_read_camera_vp(uint64_t nativeCamera, float outVP[16]) {
+static bool ds_ff_read_camera_vp(uint64_t nativeCamera,
+                                 const DSFFVec3 *refLocalPos,
+                                 float outVP[16]) {
     if (!ds_ff_valid(nativeCamera)) return false;
 
-    if (g_dsffCameraMatrixDetected && g_dsffCachedNativeCamera == nativeCamera) {
+    // Reuse cached offset if valid (re-verify once localPos becomes available).
+    if (g_dsffCameraMatrixDetected && g_dsffCachedNativeCamera == nativeCamera &&
+        (g_dsffCameraMatrixVerifiedWithLocal || !refLocalPos)) {
+        float raw[16] = {};
+        bool readOk = false;
         if (g_dsffCameraMatrixIsPair) {
             float pair[32] = {};
-            if (!ds_ff_read(nativeCamera + g_dsffCameraMatrixOffset, pair, sizeof(pair))) {
-                return false;
+            if (ds_ff_read(nativeCamera + g_dsffCameraMatrixOffset, pair, sizeof(pair))) {
+                ds_ff_mul_mat4(pair + 16, pair, raw);
+                readOk = true;
             }
-            ds_ff_mul_mat4(pair + 16, pair, outVP);
-            if (ds_ff_matrix_looks_valid(outVP)) return true;
         } else {
-            if (ds_ff_read(nativeCamera + g_dsffCameraMatrixOffset, outVP, sizeof(float) * 16) &&
-                ds_ff_matrix_looks_valid(outVP)) {
+            readOk = ds_ff_read(nativeCamera + g_dsffCameraMatrixOffset, raw, sizeof(raw));
+        }
+        if (readOk) {
+            if (g_dsffCameraMatrixTransposed) {
+                ds_ff_transpose_mat4(raw, outVP);
+            } else {
+                memcpy(outVP, raw, sizeof(raw));
+            }
+            if (ds_ff_vp_matrix_structural_ok(outVP)) {
                 return true;
             }
         }
         g_dsffCameraMatrixDetected = false;
+        g_dsffCameraMatrixVerifiedWithLocal = false;
     }
 
-    // Probe standard Unity iOS arm64 native Camera ViewProjection offsets.
-    static const uint64_t kSingleCandidates[] = {
-        0x100ULL, 0xDCULL, 0xF4ULL, 0x2E4ULL, 0xC0ULL, 0x108ULL
-    };
-    for (size_t i = 0; i < sizeof(kSingleCandidates) / sizeof(kSingleCandidates[0]); i++) {
-        float m[16] = {};
-        if (ds_ff_read(nativeCamera + kSingleCandidates[i], m, sizeof(m)) &&
-            ds_ff_matrix_looks_valid(m)) {
-            g_dsffCachedNativeCamera = nativeCamera;
-            g_dsffCameraMatrixOffset = kSingleCandidates[i];
-            g_dsffCameraMatrixIsPair = false;
-            g_dsffCameraMatrixDetected = true;
-            memcpy(outVP, m, sizeof(m));
-            return true;
+    // Scan nativeCamera + 0x80 .. + 0x400 in a single read (896 bytes) to locate
+    // the exact WorldToClip (ViewProjection) matrix across Unity 2020-2023 builds.
+    static const uint64_t kScanBase = 0x80ULL;
+    static const size_t kScanSize = 0x380;
+    uint8_t buf[kScanSize] = {};
+    if (!ds_ff_read(nativeCamera + kScanBase, buf, sizeof(buf))) {
+        return false;
+    }
+
+    DSFFVec3 probePos = {};
+    if (refLocalPos) {
+        probePos = { refLocalPos->x, refLocalPos->y + 1.0f, refLocalPos->z };
+    }
+
+    bool found = false;
+    float bestScore = 1e9f;
+    uint64_t bestOffset = 0;
+    bool bestTransposed = false;
+    float bestVP[16] = {};
+
+    for (size_t off = 0; off + 64 <= kScanSize; off += 4) {
+        const float *candRaw = (const float *)(buf + off);
+        for (int t = 0; t < 2; t++) {
+            float m[16];
+            if (t == 0) {
+                memcpy(m, candRaw, sizeof(m));
+            } else {
+                ds_ff_transpose_mat4(candRaw, m);
+            }
+            if (!ds_ff_vp_matrix_structural_ok(m)) continue;
+
+            if (refLocalPos) {
+                float u = 0.0f, v = 0.0f, w = 0.0f;
+                if (!ds_ff_project_world_to_screen(m, probePos, &u, &v, &w)) continue;
+                if (w < 0.25f || w > 45.0f) continue;
+                if (u < -0.10f || u > 1.10f || v < -0.10f || v > 1.10f) continue;
+                float du = u - 0.5f;
+                float dv = v - 0.55f;
+                float score = du * du + dv * dv + (t ? 0.02f : 0.0f);
+                if (!found || score < bestScore) {
+                    found = true;
+                    bestScore = score;
+                    bestOffset = kScanBase + off;
+                    bestTransposed = (t != 0);
+                    memcpy(bestVP, m, sizeof(m));
+                }
+            } else if (!found && t == 0) {
+                found = true;
+                bestOffset = kScanBase + off;
+                bestTransposed = false;
+                memcpy(bestVP, m, sizeof(m));
+            }
         }
     }
 
-    // Fallback: View + Projection pair at 0x80 (Unity 2020/2021 style).
-    float pair[32] = {};
-    if (ds_ff_read(nativeCamera + 0x80ULL, pair, sizeof(pair))) {
-        float vp[16] = {};
-        ds_ff_mul_mat4(pair + 16, pair, vp);
-        if (ds_ff_matrix_looks_valid(vp)) {
-            g_dsffCachedNativeCamera = nativeCamera;
-            g_dsffCameraMatrixOffset = 0x80ULL;
-            g_dsffCameraMatrixIsPair = true;
-            g_dsffCameraMatrixDetected = true;
-            memcpy(outVP, vp, sizeof(vp));
-            return true;
-        }
+    if (found) {
+        g_dsffCachedNativeCamera = nativeCamera;
+        g_dsffCameraMatrixOffset = bestOffset;
+        g_dsffCameraMatrixIsPair = false;
+        g_dsffCameraMatrixTransposed = bestTransposed;
+        g_dsffCameraMatrixVerifiedWithLocal = (refLocalPos != NULL);
+        g_dsffCameraMatrixDetected = true;
+        memcpy(outVP, bestVP, sizeof(bestVP));
+        return true;
+    }
+
+    // Fallback: View + Projection pair at 0x80.
+    float vp[16] = {};
+    ds_ff_mul_mat4((const float *)(buf + 64), (const float *)buf, vp);
+    if (ds_ff_vp_matrix_structural_ok(vp)) {
+        g_dsffCachedNativeCamera = nativeCamera;
+        g_dsffCameraMatrixOffset = kScanBase;
+        g_dsffCameraMatrixIsPair = true;
+        g_dsffCameraMatrixTransposed = false;
+        g_dsffCameraMatrixVerifiedWithLocal = (refLocalPos != NULL);
+        g_dsffCameraMatrixDetected = true;
+        memcpy(outVP, vp, sizeof(vp));
+        return true;
     }
     return false;
 }
@@ -741,16 +887,19 @@ static void ds_ff_tick(void) {
     uint64_t gameFacadeClass = ds_ff_read_ptr(
         g_dsffUnityFrameworkBase + kDSFFGameFacadeTypeInfoRva);
     if (!ds_ff_valid(gameFacadeClass)) {
+        ds_ff_set_status("PID:%u GameFacade null", g_dsffPid);
         ds_ff_clear_published();
         return;
     }
     uint64_t staticFields = ds_ff_read_ptr(gameFacadeClass + kDSFFIl2CppStaticFieldsOffset);
     if (!ds_ff_valid(staticFields)) {
+        ds_ff_set_status("PID:%u staticFields null", g_dsffPid);
         ds_ff_clear_published();
         return;
     }
     uint64_t matchGame = ds_ff_read_ptr(staticFields + kDSFFGameFacadeCurrentMatchGameOffset);
     if (!ds_ff_valid(matchGame)) {
+        ds_ff_set_status("PID:%u Lobby (no match)", g_dsffPid);
         ds_ff_clear_published();
         return;
     }
@@ -759,6 +908,8 @@ static void ds_ff_tick(void) {
     uint64_t match = ds_ff_read_ptr(matchGame + kDSFFMatchGameMatchOffset);
     uint64_t camMgr = ds_ff_read_ptr(matchGame + kDSFFMatchGameCameraMgrOffset);
     if (!ds_ff_valid(match) || !ds_ff_valid(camMgr)) {
+        ds_ff_set_status("PID:%u M:%d C:%d", g_dsffPid,
+                         ds_ff_valid(match) ? 1 : 0, ds_ff_valid(camMgr) ? 1 : 0);
         ds_ff_clear_published();
         return;
     }
@@ -767,22 +918,10 @@ static void ds_ff_tick(void) {
         g_dsffLastMatchPtr = match;
         g_dsffMatchEpoch++;
         g_dsffCameraMatrixDetected = false;
+        g_dsffCameraMatrixVerifiedWithLocal = false;
     }
 
-    // 3. CameraControllerManager -> MainCamera -> nativeCamera -> ViewProjection
-    uint64_t managedCamera = ds_ff_read_ptr(camMgr + kDSFFCameraMgrMainCameraOffset);
-    if (!ds_ff_valid(managedCamera)) {
-        managedCamera = ds_ff_read_ptr(camMgr + kDSFFCameraMgrFallbackCameraOffset);
-    }
-    uint64_t nativeCamera = ds_ff_valid(managedCamera)
-        ? ds_ff_read_ptr(managedCamera + kDSFFUnityObjectCachedPtrOffset) : 0;
-    float vp[16] = {};
-    if (!ds_ff_read_camera_vp(nativeCamera, vp)) {
-        ds_ff_clear_published();
-        return;
-    }
-
-    // 4. LocalPlayer, LocalTeamId, and LocalPosition
+    // 3. LocalPlayer, LocalTeamId, and LocalPosition (needed for ground-truth VP check)
     uint64_t localPlayer = ds_ff_read_ptr(match + kDSFFMatchLocalPlayerOffset);
     uint32_t localTeamId = 0;
     DSFFVec3 localPos = {};
@@ -793,9 +932,31 @@ static void ds_ff_tick(void) {
         uint64_t localTransform = ds_ff_read_ptr(
             localPlayer + kDSFFEntityCachedTransformOffset);
         hasLocalPos = ds_ff_read_transform_pos(localTransform, &localPos);
+        if (!hasLocalPos) {
+            uint64_t localHip = ds_ff_read_ptr(localPlayer + kDSFFPlayerHipNodeOffset);
+            if (ds_ff_read_transform_node_pos(localHip, &localPos)) {
+                localPos.y -= 0.95f;
+                hasLocalPos = true;
+            }
+        }
     } else {
         localTeamId = ds_ff_read_u32(
             match + kDSFFMatchLocalPlayerIdOffset + kDSFFPlayerIdTeamIdSubOffset, 0);
+    }
+
+    // 4. CameraControllerManager -> MainCamera -> nativeCamera -> ViewProjection
+    uint64_t managedCamera = ds_ff_read_ptr(camMgr + kDSFFCameraMgrMainCameraOffset);
+    if (!ds_ff_valid(managedCamera)) {
+        managedCamera = ds_ff_read_ptr(camMgr + kDSFFCameraMgrFallbackCameraOffset);
+    }
+    uint64_t nativeCamera = ds_ff_valid(managedCamera)
+        ? ds_ff_read_ptr(managedCamera + kDSFFUnityObjectCachedPtrOffset) : 0;
+    float vp[16] = {};
+    if (!ds_ff_read_camera_vp(nativeCamera, hasLocalPos ? &localPos : NULL, vp)) {
+        ds_ff_set_status("PID:%u No VP (cam:%d lp:%d)", g_dsffPid,
+                         ds_ff_valid(nativeCamera) ? 1 : 0, hasLocalPos ? 1 : 0);
+        ds_ff_clear_published();
+        return;
     }
 
     // 5. Collect players (try MIFJEJHFJHE byte dict, then DEPGPMJOCKH ID dict, then HLHCOMMNLML list)
@@ -855,15 +1016,28 @@ static void ds_ff_tick(void) {
         if (hpValid && hp <= 0) continue;
         if (maxHp < hp) maxHp = hp > 0 ? hp : 200;
 
-        // World positions: root (feet) and head
+        // World positions: root (feet) and head (with Hip/Head node fallback)
         uint64_t rootTransform = ds_ff_read_ptr(player + kDSFFEntityCachedTransformOffset);
         DSFFVec3 rootPos = {};
-        if (!ds_ff_read_transform_pos(rootTransform, &rootPos)) continue;
-
-        DSFFVec3 headPos = { rootPos.x, rootPos.y + 1.65f, rootPos.z };
+        bool hasRootPos = ds_ff_read_transform_pos(rootTransform, &rootPos);
         uint64_t headNode = ds_ff_read_ptr(player + kDSFFPlayerHeadNodeOffset);
         DSFFVec3 exactHead = {};
-        if (ds_ff_read_transform_node_pos(headNode, &exactHead)) {
+        bool hasHeadPos = ds_ff_read_transform_node_pos(headNode, &exactHead);
+        if (!hasRootPos) {
+            uint64_t hipNode = ds_ff_read_ptr(player + kDSFFPlayerHipNodeOffset);
+            DSFFVec3 hipPos = {};
+            if (ds_ff_read_transform_node_pos(hipNode, &hipPos)) {
+                rootPos = { hipPos.x, hipPos.y - 0.95f, hipPos.z };
+                hasRootPos = true;
+            } else if (hasHeadPos) {
+                rootPos = { exactHead.x, exactHead.y - 1.65f, exactHead.z };
+                hasRootPos = true;
+            }
+        }
+        if (!hasRootPos) continue;
+
+        DSFFVec3 headPos = { rootPos.x, rootPos.y + 1.65f, rootPos.z };
+        if (hasHeadPos) {
             float dy = exactHead.y - rootPos.y;
             if (dy > 0.25f && dy < 3.0f) {
                 headPos = exactHead;
@@ -911,6 +1085,11 @@ static void ds_ff_tick(void) {
             snprintf(dst.name, sizeof(dst.name), isBot ? "BOT" : "Enemy");
         }
     }
+
+    ds_ff_set_status("PID:%u CAM:0x%llx%s Raw:%d Vis:%d",
+                     g_dsffPid, g_dsffCameraMatrixOffset,
+                     g_dsffCameraMatrixTransposed ? "T" : "",
+                     rawCount, nextCount);
 
     os_unfair_lock_lock(&g_dsffSnapshotLock);
     g_dsffProjectedPlayerCount = nextCount;
