@@ -363,7 +363,7 @@ static bool ds_ff_ensure_attached(void) {
     uint32_t pid = off_proc_p_pid ? ds_kread32(proc + off_proc_p_pid) : 0;
     if (!pid || !ds_pid_alive_userspace((pid_t)pid)) return false;
 
-    uint64_t task = proc_get_task(proc);
+    uint64_t task = proc_task(proc);
     uint64_t vmMap = ds_isvalid(task) && off_task_map ? ds_kreadptr(task + off_task_map) : 0;
     if (!ds_isvalid(vmMap)) return false;
 
