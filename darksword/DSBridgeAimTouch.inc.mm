@@ -195,16 +195,35 @@ typedef struct {
 } DSAimRemoteArgs;     // 168 bytes
 
 // Channel state. Aim NEVER creates or destroys a RemoteCall itself: the
-// only channel is g_springBoard, owned by ds_bridge_queue(). All aim remote
-// calls run on ds_bridge_queue() too, so they are serialized with every
-// other remote_msg user. (The previous build created a second channel from
-// the aim queue while the bridge channel was alive; two hijacked trojan
-// threads in SpringBoard wedged it hard enough to require a reboot.)
+// only channel is g_springBoard, owned by ds_bridge_queue(). Aim dispatch
+// runs on its own queue; RemoteCall serializes internally
+// (doRemoteCallStableWithTimeout lock), so the two queues can never
+// interleave on the trojan thread. (An earlier build created a second
+// channel from the aim queue while the bridge channel was alive; two
+// hijacked trojan threads in SpringBoard wedged it hard enough to require
+// a reboot. The build after that put dispatch on ds_bridge_queue itself,
+// which froze the ESP reader + HUD exit behind wedged calls. Neither.)
 static RemoteCall *g_dsAimProc = nil; // cached g_springBoard generation
 static pid_t g_dsAimProcPid = 0;
 static uint64_t g_dsAimGadgetPage = 0; // RX, planted once per SB generation
 static uint64_t g_dsAimDataPage = 0;   // RW arg block
 static uint64_t g_dsAimSBClient = 0;   // IOHIDEventSystemClientRef in SB
+
+// Dedicated serial queue for aim dispatch. NEVER ds_bridge_queue(): that
+// queue also runs ds_ff_tick (the ESP snapshot publisher) and the HUD
+// enable/disable handlers — one wedged remote call there froze the ESP
+// and made the exit button dead. RemoteCall itself is now serialized
+// process-wide inside doRemoteCallStableWithTimeout, so this queue can
+// safely share the bridge-owned channel.
+static dispatch_queue_t ds_aim_queue(void) {
+    static dispatch_queue_t queue = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        queue = dispatch_queue_create("com.huami.darkpubg.aimtouch",
+                                      DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
 
 static void ds_aim_reset_channel_cache(void) {
     g_dsAimProc = nil;
@@ -222,7 +241,7 @@ static BOOL ds_aim_fail(CFAbsoluteTime now) {
 }
 
 static BOOL ds_aim_ensure_channel(void) {
-    // Runs on ds_bridge_queue() only.
+    // Runs on the aim queue only.
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (now < g_dsAimNextRetryAt.load(std::memory_order_acquire)) return NO;
 
@@ -309,7 +328,7 @@ static uint64_t ds_aim_call_fp(RemoteCall *proc, void *fnPointer,
                                       g_dsAimDataPage);
 }
 
-// Runs on ds_bridge_queue(). x/y: points in the HUD window's coordinate
+// Runs on the aim queue. x/y: points in the HUD window's coordinate
 // space (origin top-left), which is what BackBoard's digitizer consumes.
 static void ds_aim_remote_dispatch(DSAimTouchPhase phase, double x, double y) {
     // Breaker tripped: only a single Ended attempt is allowed through.
@@ -361,6 +380,13 @@ static void ds_aim_remote_dispatch(DSAimTouchPhase phase, double x, double y) {
     uint64_t finger = ds_aim_call_fp(proc,
         (void *)IOHIDEventCreateDigitizerFingerEventWithQuality,
         fingerX, fingerD, 0, 0);
+    if (!finger) {
+        // Finger factory failed: release the hand we already created, trip
+        // the breaker, and stop. Never dispatch a finger-less hand event.
+        DSRemoteArbCallWithTimeout(2, proc, CFRelease, hand);
+        ds_aim_trip_breaker();
+        return;
+    }
     if (finger) {
         DSRemoteArbCallWithTimeout(2, proc, IOHIDEventSetIntegerValue,
                                    finger, (uint64_t)kDSAimHIDFieldDisplayIntegrated, (uint64_t)1);
@@ -391,9 +417,7 @@ static void ds_aim_dispatch_touch(DSAimTouchPhase phase, CGPoint point) {
         return;
     }
     g_dsAimBusy.store(true, std::memory_order_release);
-    // Bridge queue: serializes with every other RemoteCall user and with
-    // channel creation in the setter / ds_finish_enable.
-    dispatch_async(ds_bridge_queue(), ^{
+    dispatch_async(ds_aim_queue(), ^{
         ds_aim_remote_dispatch(phase, point.x, point.y);
         g_dsAimBusy.store(false, std::memory_order_release);
     });
