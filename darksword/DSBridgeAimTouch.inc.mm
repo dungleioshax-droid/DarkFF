@@ -253,6 +253,9 @@ static void ds_aim_reset_channel_cache(void) {
     g_dsAimSBClient = 0;
 }
 
+static BOOL ds_aim_write_remote(RemoteCall *proc, uint64_t dst,
+                                const void *src, uint64_t size);
+
 static BOOL ds_aim_fail(CFAbsoluteTime now, int32_t stage) {
     ds_aim_reset_channel_cache();
     g_dsAimDbgChannel.store(-stage, std::memory_order_release);
@@ -310,7 +313,7 @@ static BOOL ds_aim_ensure_channel(void) {
     insns[n++] = 0xF9400000u | ((144 / 8) << 10) | 16u;              // ldr x16,[x0,#144]
     insns[n++] = 0xF9400000u;                                        // ldr x0,[x0]
     insns[n++] = 0xD61F0220u;                                        // br x16
-    if (![proc remote_write:codePage from:insns size:sizeof(insns)]) return ds_aim_fail(now, 4);
+    if (!ds_aim_write_remote(proc, codePage, insns, sizeof(insns))) return ds_aim_fail(now, 4);
     uint64_t protRet = DSRemoteArbCallWithTimeout(5, proc, mprotect,
         codePage, (uint64_t)0x1000, (uint64_t)(PROT_READ | PROT_EXEC));
     if (protRet != 0) {
@@ -320,7 +323,7 @@ static BOOL ds_aim_ensure_channel(void) {
         uint64_t rxPage = DSRemoteArbCallWithTimeout(5, proc, mmap,
             (uint64_t)0, (uint64_t)0x1000, rxProt, mapFlags, (uint64_t)-1, (uint64_t)0);
         if (!rxPage || rxPage == UINT64_MAX ||
-            ![proc remote_write:rxPage from:insns size:sizeof(insns)]) {
+            !ds_aim_write_remote(proc, rxPage, insns, sizeof(insns))) {
             return ds_aim_fail(now, 5);
         }
         codePage = rxPage;
@@ -344,6 +347,19 @@ static void ds_aim_trip_breaker(int32_t stage) {
                              std::memory_order_release);
 }
 
+// Write to a remote page that may not be in the shmem cache: direct write
+// first; on failure stage through the (always cached) trojanMem text
+// scratch at +0x1000 and memcpy inside SpringBoard.
+static BOOL ds_aim_write_remote(RemoteCall *proc, uint64_t dst,
+                                const void *src, uint64_t size) {
+    if (!proc || !dst || !src || !size || size > 0x800) return NO;
+    if ([proc remote_write:dst from:src size:size]) return YES;
+    uint64_t scratch = proc.trojanMem + 0x1000;
+    if (![proc remote_write:scratch from:src size:size]) return NO;
+    uint64_t ret = DSRemoteArbCallWithTimeout(2, proc, memcpy, dst, scratch, size);
+    return ret == dst;
+}
+
 // Call a factory in SpringBoard with FP arguments via the planted gadget.
 static uint64_t ds_aim_call_fp(RemoteCall *proc, void *fnPointer,
                                 const uint64_t xargs[8], const double dargs[10],
@@ -355,7 +371,7 @@ static uint64_t ds_aim_call_fp(RemoteCall *proc, void *fnPointer,
     args.target = nativestrip((uint64_t)fnPointer);
     args.stack[0] = stack0;
     args.stack[1] = stack1;
-    if (![proc remote_write:g_dsAimDataPage from:&args size:sizeof(args)]) return 0;
+    if (!ds_aim_write_remote(proc, g_dsAimDataPage, &args, sizeof(args))) return 0;
     return DSRemoteArbCallWithTimeout(2, proc, (void *)g_dsAimGadgetPage,
                                       g_dsAimDataPage);
 }
