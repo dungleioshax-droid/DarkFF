@@ -906,7 +906,6 @@ static int ds_ff_copy_projected_players(DSFFProjectedPlayer out[kDSFFMaxPlayers]
 static void ds_ff_overlay_reset(void);
 #include "DSBridgeESP.inc.mm"
 #include "DSBridgeFreeFire.inc.mm"
-#include "DSBridgeAimTouch.inc.mm"
 
 // The HUD lives in its own UIWindow anchored to SBMainWorkspace.mainWindowScene
 // Adding to whatever keyWindow we can find is
@@ -1551,11 +1550,14 @@ static void ds_finish_enable(void) {
         ds_hosted_menu_register(menuContextId);
     }
     if (g_hostedRemoteController && g_hostedMenuRemoteController) {
-        // Keep g_springBoard alive for the whole HUD session: Aim Touch
-        // dispatch uses it (serialized inside RemoteCall), and re-enable
-        // reuses it. Destroying it here forced a second RemoteCall init
-        // mid-session, which fails/wedges. The 4 Hz rate timer only exists
-        // for channel-driven presentation work, which is done.
+        RemoteCall *process = g_springBoard;
+        g_springBoard = nil;
+        @try {
+            [process destroyRemoteCall];
+        } @catch (__unused NSException *exception) {
+        }
+        // Nothing remote left to update; the 4 Hz rate timer only exists for
+        // channel-driven presentation work.
         ds_stop_rate_timer();
     } else {
         // A registration failed: keep the channel so the overlay/menu retry

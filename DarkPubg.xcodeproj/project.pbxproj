@@ -149,7 +149,6 @@
 		DSB200012B5BF5C6007235A6 /* DSBridgeExploit.inc.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = DSBridgeExploit.inc.mm; path = darksword/DSBridgeExploit.inc.mm; sourceTree = SOURCE_ROOT; };
 		DSB200022B5BF5C6007235A6 /* DSBridgeESP.inc.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = DSBridgeESP.inc.mm; path = darksword/DSBridgeESP.inc.mm; sourceTree = SOURCE_ROOT; };
 		DSB200032B5BF5C6007235A6 /* DSBridgeFreeFire.inc.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = DSBridgeFreeFire.inc.mm; path = darksword/DSBridgeFreeFire.inc.mm; sourceTree = SOURCE_ROOT; };
-		DSB200042B5BF5C6007235A6 /* DSBridgeAimTouch.inc.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = DSBridgeAimTouch.inc.mm; path = darksword/DSBridgeAimTouch.inc.mm; sourceTree = SOURCE_ROOT; };
 		D51000000000000000000001 /* RemoteCall.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = RemoteCall.m; path = Vendor/darksword-kexploit/TaskRop/RemoteCall.m; sourceTree = SOURCE_ROOT; };
 		D51000000000000000000002 /* exc.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = exc.m; path = Vendor/darksword-kexploit/TaskRop/exc.m; sourceTree = SOURCE_ROOT; };
 		D51000000000000000000003 /* thread.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = thread.m; path = Vendor/darksword-kexploit/TaskRop/thread.m; sourceTree = SOURCE_ROOT; };
@@ -301,7 +300,6 @@
 				DSB200012B5BF5C6007235A6 /* DSBridgeExploit.inc.mm */,
 				DSB200022B5BF5C6007235A6 /* DSBridgeESP.inc.mm */,
 				DSB200032B5BF5C6007235A6 /* DSBridgeFreeFire.inc.mm */,
-				DSB200042B5BF5C6007235A6 /* DSBridgeAimTouch.inc.mm */,
 				D51000000000000000000001 /* RemoteCall.m */,
 				D51000000000000000000002 /* exc.m */,
 				D51000000000000000000003 /* thread.m */,

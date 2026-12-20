@@ -12,7 +12,6 @@ bridge_fragments="
 darksword/DSBridgeExploit.inc.mm
 darksword/DSBridgeESP.inc.mm
 darksword/DSBridgeFreeFire.inc.mm
-darksword/DSBridgeAimTouch.inc.mm
 "
 
 cleanup() {
