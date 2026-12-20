@@ -83,6 +83,15 @@ static const uint64_t kDSFFWeaponNameStrOffset = 0x18ULL;          // DJKGFKKGLK
 static const uint64_t kDSFFPlayerHeadNodeOffset = 0x718ULL;
 static const uint64_t kDSFFPlayerHipNodeOffset = 0x720ULL;
 static const uint64_t kDSFFPlayerHeadColliderOffset = 0x7B8ULL;          // COW.GamePlay.Player.ECGMGLKPHAG (HeadCollider)
+static const uint64_t kDSFFPlayerWorkData1Offset = 0x8A0ULL;             // COW.GamePlay.Player.BDINPCKJMML (BFLJELIKOKO -> sAim1)
+static const uint64_t kDSFFPlayerWorkData2Offset = 0x8B0ULL;             // COW.GamePlay.Player.LNOLMFBBDED (NAEPGDMBJPC)
+static const uint64_t kDSFFWorkData1FireCmdOffset = 0x28ULL;             // BFLJELIKOKO.GNDGHNNDDIN (JDGEPLPBDMC -> sAim2)
+static const uint64_t kDSFFWorkData2FireCmdOffset = 0x20ULL;             // NAEPGDMBJPC.HLMELJHPDDI (JDGEPLPBDMC)
+// COW.GamePlay.JDGEPLPBDMC (Fire action command, DUMPFF/dump.cs TypeDefIndex 36964)
+static const uint64_t kDSFFFireCmdStateOffset = 0x10ULL;                 // OEBEEPDIKDK (0=NONE, 1=FIRING, 2=CANCEL)
+static const uint64_t kDSFFFireCmdVec20Offset = 0x20ULL;                 // Vector3 HGIAMANHDKA
+static const uint64_t kDSFFFireCmdVec2COffset = 0x2CULL;                 // Vector3 PKCPHAEJBCJ (sAim4)
+static const uint64_t kDSFFFireCmdVec38Offset = 0x38ULL;                 // Vector3 ABONEPPBFHO (sAim3)
 static const uint64_t kDSFFPlayerVisibleMaskObjOffset = 0xB68ULL;        // BitArrayBoolean BCPEOONICPE
 static const uint64_t kDSFFPlayerLastAimInfoOffset = 0xF18ULL;           // COW.GamePlay.Player.AHIECPJOJOL (JNHPMNJDKEN)
 static const uint64_t kDSFFPlayerLastAuxAimInfoOffset = 0xF20ULL;        // COW.GamePlay.Player.BDIDJEBPDHD (JNHPMNJDKEN)
@@ -1790,9 +1799,29 @@ static bool ds_ff_look_rotation(const DSFFVec3 &dir, DSFFVec4 *outQuat) {
     return true;
 }
 
+static uint64_t ds_ff_read_fire_cmd(uint64_t localPlayer) {
+    if (!ds_ff_valid(localPlayer)) return 0;
+    uint64_t work1 = ds_ff_read_ptr(localPlayer + kDSFFPlayerWorkData1Offset);
+    if (ds_ff_valid(work1)) {
+        uint64_t cmd = ds_ff_read_ptr(work1 + kDSFFWorkData1FireCmdOffset);
+        if (ds_ff_valid(cmd)) return cmd;
+    }
+    uint64_t work2 = ds_ff_read_ptr(localPlayer + kDSFFPlayerWorkData2Offset);
+    if (ds_ff_valid(work2)) {
+        uint64_t cmd = ds_ff_read_ptr(work2 + kDSFFWorkData2FireCmdOffset);
+        if (ds_ff_valid(cmd)) return cmd;
+    }
+    return 0;
+}
+
 static bool ds_ff_is_local_firing(uint64_t localPlayer, uint64_t localPri) {
     if (!ds_ff_valid(localPlayer)) return false;
     bool firing = false;
+    uint64_t fireCmd = ds_ff_read_fire_cmd(localPlayer);
+    if (ds_ff_valid(fireCmd)) {
+        int32_t state = ds_ff_read_i32(fireCmd + kDSFFFireCmdStateOffset, 0);
+        if (state == 1) firing = true; // JDGEPLPBDMC.IHLJOKDAFNO.FIRING
+    }
     if (ds_ff_valid(localPri)) {
         int32_t fStatus = 0;
         if (ds_ff_read_pri_i32(localPri, kDSFFPriFiringStatusIndex, &fStatus) && fStatus != 0) {
@@ -1847,8 +1876,89 @@ static bool ds_ff_apply_aimbot(uint64_t localPlayer,
     return wrote;
 }
 
-// True Silent Aim (no camera movement): redirects AuxAimRotation (0x6A8),
-// flags NextFireActionFromAuxButton (0x688), and patches HitObjectInfo (0xF18/0xF20/0xF30).
+static void ds_ff_clear_silent_aux_flag(uint64_t localPlayer) {
+    if (!ds_ff_valid(localPlayer)) return;
+    uint8_t cur = ds_ff_read_u8(localPlayer + kDSFFPlayerNextFireAuxOffset, 0);
+    if (cur != 0) {
+        uint8_t zero = 0;
+        ds_ff_write(localPlayer + kDSFFPlayerNextFireAuxOffset, &zero, sizeof(zero));
+    }
+}
+
+// True Silent Aim (bullet tracking, ZERO camera/crosshair movement):
+// Redirects the bullet ray inside Player -> BFLJELIKOKO (0x8A0) -> JDGEPLPBDMC (0x28)
+// without touching any camera or aim-rotation quaternion (0x5C8/0x68C/0x6A8/0x1C94).
+static bool ds_ff_patch_fire_cmd(uint64_t fireCmd,
+                                 const DSFFVec3 &fallbackOrigin,
+                                 const DSFFVec3 &targetHeadPos) {
+    if (!ds_ff_valid(fireCmd) || !ds_ff_vec3_finite(targetHeadPos)) return false;
+
+    DSFFVec3 v20 = {}, v2C = {}, v38 = {};
+    bool ok20 = ds_ff_read(fireCmd + kDSFFFireCmdVec20Offset, &v20, sizeof(v20)) && ds_ff_vec3_finite(v20);
+    bool ok2C = ds_ff_read(fireCmd + kDSFFFireCmdVec2COffset, &v2C, sizeof(v2C)) && ds_ff_vec3_finite(v2C);
+    bool ok38 = ds_ff_read(fireCmd + kDSFFFireCmdVec38Offset, &v38, sizeof(v38)) && ds_ff_vec3_finite(v38);
+
+    auto distSqTo = [](const DSFFVec3 &a, const DSFFVec3 &b) -> float {
+        float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        return dx * dx + dy * dy + dz * dz;
+    };
+    auto isUnitVec = [](const DSFFVec3 &v) -> bool {
+        float m2 = v.x * v.x + v.y * v.y + v.z * v.z;
+        return m2 > 0.75f && m2 < 1.25f;
+    };
+
+    // Identify which Vector3 slot currently holds the ray StartPosition (near localOrigin/camera).
+    DSFFVec3 startPos = fallbackOrigin;
+    int startSlot = -1;
+    if (ok38 && distSqTo(v38, fallbackOrigin) < 100.0f) {
+        startPos = v38; startSlot = 0x38;
+    } else if (ok20 && distSqTo(v20, fallbackOrigin) < 100.0f) {
+        startPos = v20; startSlot = 0x20;
+    } else if (ok2C && distSqTo(v2C, fallbackOrigin) < 100.0f) {
+        startPos = v2C; startSlot = 0x2C;
+    }
+
+    float dx = targetHeadPos.x - startPos.x;
+    float dy = targetHeadPos.y - startPos.y;
+    float dz = targetHeadPos.z - startPos.z;
+    float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (!isfinite(dist) || dist < 0.2f || dist > 450.0f) return false;
+    DSFFVec3 unitDir = { dx / dist, dy / dist, dz / dist };
+
+    bool wrote = false;
+    if (startSlot == 0x38) {
+        // Classic Free Fire sAim layout: 0x38 = StartPos, 0x2C = Direction (unit or delta).
+        const DSFFVec3 &dirVal = (ok2C && isUnitVec(v2C)) ? unitDir
+                               : DSFFVec3{ dx, dy, dz };
+        wrote = ds_ff_write(fireCmd + kDSFFFireCmdVec2COffset, &dirVal, sizeof(dirVal)) || wrote;
+        if (ok20 && !isUnitVec(v20) && distSqTo(v20, fallbackOrigin) >= 100.0f) {
+            ds_ff_write(fireCmd + kDSFFFireCmdVec20Offset, &targetHeadPos, sizeof(targetHeadPos));
+        }
+    } else if (startSlot == 0x20) {
+        if (ok2C && isUnitVec(v2C)) {
+            wrote = ds_ff_write(fireCmd + kDSFFFireCmdVec2COffset, &unitDir, sizeof(unitDir)) || wrote;
+        } else {
+            wrote = ds_ff_write(fireCmd + kDSFFFireCmdVec2COffset, &targetHeadPos, sizeof(targetHeadPos)) || wrote;
+        }
+        if (ok38 && isUnitVec(v38)) {
+            wrote = ds_ff_write(fireCmd + kDSFFFireCmdVec38Offset, &unitDir, sizeof(unitDir)) || wrote;
+        } else if (ok38) {
+            wrote = ds_ff_write(fireCmd + kDSFFFireCmdVec38Offset, &targetHeadPos, sizeof(targetHeadPos)) || wrote;
+        }
+    } else if (startSlot == 0x2C) {
+        if (ok38 && isUnitVec(v38)) {
+            wrote = ds_ff_write(fireCmd + kDSFFFireCmdVec38Offset, &unitDir, sizeof(unitDir)) || wrote;
+        } else {
+            wrote = ds_ff_write(fireCmd + kDSFFFireCmdVec38Offset, &targetHeadPos, sizeof(targetHeadPos)) || wrote;
+        }
+    } else {
+        // Fallback when slots are zeroed between shots: write classic 0x38=start, 0x2C=unitDir.
+        ds_ff_write(fireCmd + kDSFFFireCmdVec38Offset, &startPos, sizeof(startPos));
+        wrote = ds_ff_write(fireCmd + kDSFFFireCmdVec2COffset, &unitDir, sizeof(unitDir));
+    }
+    return wrote;
+}
+
 static bool ds_ff_apply_silent_aim(uint64_t localPlayer,
                                    const DSFFVec3 &camOrigin,
                                    const DSFFVec3 &localOrigin,
@@ -1858,34 +1968,27 @@ static bool ds_ff_apply_silent_aim(uint64_t localPlayer,
     if (!ds_ff_valid(localPlayer) || !ds_ff_valid(targetEntity)) return false;
     if (!ds_ff_vec3_finite(targetHeadPos)) return false;
 
+    // Never leave NextFireActionFromAuxButton set (that moves the camera).
+    ds_ff_clear_silent_aux_flag(localPlayer);
+
+    DSFFVec3 origin = ds_ff_vec3_finite(camOrigin) ? camOrigin : localOrigin;
     bool patched = false;
 
-    // 1. Write AuxAimRotation (0x6A8) + NextFireActionFromAuxButton (0x688 = 1)
-    //    without touching m_CurrentAimRotation (0x1C94) or FollowCamera.
-    DSFFVec3 aimOrigin = ds_ff_vec3_finite(camOrigin) ? camOrigin : localOrigin;
-    DSFFVec3 dir = {
-        targetHeadPos.x - aimOrigin.x,
-        targetHeadPos.y - aimOrigin.y,
-        targetHeadPos.z - aimOrigin.z
-    };
-    DSFFVec4 auxQuat = {};
-    if (ds_ff_look_rotation(dir, &auxQuat)) {
-        if (ds_ff_write(localPlayer + kDSFFPlayerAuxAimRotOffset, &auxQuat, sizeof(auxQuat))) {
-            uint8_t useAux = 1;
-            ds_ff_write(localPlayer + kDSFFPlayerNextFireAuxOffset, &useAux, sizeof(useAux));
-            patched = true;
-        }
+    uint64_t work1 = ds_ff_read_ptr(localPlayer + kDSFFPlayerWorkData1Offset);
+    uint64_t cmd1 = ds_ff_valid(work1) ? ds_ff_read_ptr(work1 + kDSFFWorkData1FireCmdOffset) : 0;
+    if (ds_ff_valid(cmd1)) {
+        patched = ds_ff_patch_fire_cmd(cmd1, origin, targetHeadPos) || patched;
+    }
+    uint64_t work2 = ds_ff_read_ptr(localPlayer + kDSFFPlayerWorkData2Offset);
+    uint64_t cmd2 = ds_ff_valid(work2) ? ds_ff_read_ptr(work2 + kDSFFWorkData2FireCmdOffset) : 0;
+    if (ds_ff_valid(cmd2) && cmd2 != cmd1) {
+        patched = ds_ff_patch_fire_cmd(cmd2, origin, targetHeadPos) || patched;
     }
 
-    // 2. Patch LastAimingInfoFromWeapon (0xF18), LastAuxAimingInfoFromWeapon (0xF20),
-    //    and LastAimingTargetFromWeapon (0xF30).
+    // Also reinforce LastAimingInfoFromWeapon (0xF18) & LastAimingTargetFromWeapon (0xF30).
     uint64_t hitInfo = ds_ff_read_ptr(localPlayer + kDSFFPlayerLastAimInfoOffset);
-    uint64_t auxHitInfo = ds_ff_read_ptr(localPlayer + kDSFFPlayerLastAuxAimInfoOffset);
     if (ds_ff_valid(hitInfo)) {
-        patched = ds_ff_patch_hit_info(hitInfo, localOrigin, targetCollider, targetHeadPos) || patched;
-    }
-    if (ds_ff_valid(auxHitInfo) && auxHitInfo != hitInfo) {
-        patched = ds_ff_patch_hit_info(auxHitInfo, localOrigin, targetCollider, targetHeadPos) || patched;
+        ds_ff_patch_hit_info(hitInfo, localOrigin, targetCollider, targetHeadPos);
     }
     if (patched) {
         ds_ff_write(localPlayer + kDSFFPlayerLastAimTargetOffset, &targetEntity, sizeof(targetEntity));
@@ -1893,15 +1996,6 @@ static bool ds_ff_apply_silent_aim(uint64_t localPlayer,
         ds_ff_write(localPlayer + kDSFFPlayerLastAimAdjustedOffset, &adjusted, sizeof(adjusted));
     }
     return patched;
-}
-
-static void ds_ff_clear_silent_aux_flag(uint64_t localPlayer) {
-    if (!ds_ff_valid(localPlayer)) return;
-    uint8_t cur = ds_ff_read_u8(localPlayer + kDSFFPlayerNextFireAuxOffset, 0);
-    if (cur != 0) {
-        uint8_t zero = 0;
-        ds_ff_write(localPlayer + kDSFFPlayerNextFireAuxOffset, &zero, sizeof(zero));
-    }
 }
 
 #pragma mark - Free Fire Main Tick
