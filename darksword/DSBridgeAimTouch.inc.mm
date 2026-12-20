@@ -49,6 +49,31 @@ static void ds_ff_aim_set_ignore_bots(bool v) {
 static void ds_ff_aim_set_head(bool v) {
     g_dsAimHead.store(v, std::memory_order_release);
 }
+static void ds_ff_aim_set_fov_points(float v) {
+    if (!isfinite(v)) return;
+    g_dsAimFovPoints.store(MIN(MAX(v, 40.0f), 600.0f), std::memory_order_release);
+}
+static void ds_ff_aim_set_speed(float v) {
+    if (!isfinite(v)) return;
+    g_dsAimSpeed.store(MIN(MAX(v, 0.02f), 1.0f), std::memory_order_release);
+}
+
+// Live diagnostics for the menu status line (lock-free).
+static std::atomic<int32_t> g_dsAimDbgChannel(0); // -1 fail, 0 idle, 1 ready
+static std::atomic<int32_t> g_dsAimDbgFinger(0);
+static std::atomic<uint64_t> g_dsAimDbgTarget(0);
+static std::atomic<int32_t> g_dsAimDbgHidCount(0);
+
+static void ds_ff_aim_debug_state(char *outBuf, size_t outCap) {
+    if (!outBuf || outCap == 0) return;
+    int32_t channel = g_dsAimDbgChannel.load(std::memory_order_acquire);
+    int32_t finger = g_dsAimDbgFinger.load(std::memory_order_acquire);
+    uint64_t target = g_dsAimDbgTarget.load(std::memory_order_acquire);
+    int32_t hid = g_dsAimDbgHidCount.load(std::memory_order_acquire);
+    snprintf(outBuf, outCap, "AIM CH:%s F:%d T:%d HID:%d",
+             channel > 0 ? "ok" : (channel < 0 ? "fail" : "idle"),
+             finger, target ? 1 : 0, hid);
+}
 
 static void ds_ff_aim_load_defaults_once(void) {
     static dispatch_once_t onceToken;
@@ -76,16 +101,18 @@ static void ds_ff_aim_load_defaults_once(void) {
 #pragma mark - Virtual digitizer touch backend (IOHIDEventSystemClient)
 
 typedef struct __IOHIDEventSystemClient *IOHIDEventSystemClientRef;
+extern "C" uint64_t nativestrip(uint64_t address); // TaskRop/pac.m
+
 extern "C" {
 IOHIDEventSystemClientRef IOHIDEventSystemClientCreate(CFAllocatorRef allocator);
 void IOHIDEventSystemClientDispatchEvent(IOHIDEventSystemClientRef client, IOHIDEventRef event);
-IOHIDEventRef IOHIDEventCreateDigitizerEvent(CFAllocatorRef allocator, AbsoluteTime timeStamp,
+IOHIDEventRef IOHIDEventCreateDigitizerEvent(CFAllocatorRef allocator, uint64_t timeStamp,
                                              uint32_t type, uint32_t index, uint32_t identity,
                                              uint32_t eventMask, uint32_t buttonMask,
                                              double x, double y, double z,
                                              double tipPressure, double barrelPressure,
                                              Boolean range, Boolean touch, uint32_t options);
-IOHIDEventRef IOHIDEventCreateDigitizerFingerEventWithQuality(CFAllocatorRef allocator, AbsoluteTime timeStamp,
+IOHIDEventRef IOHIDEventCreateDigitizerFingerEventWithQuality(CFAllocatorRef allocator, uint64_t timeStamp,
                                                               uint32_t index, uint32_t identity,
                                                               uint32_t eventMask,
                                                               double x, double y, double z,
@@ -175,35 +202,38 @@ static void ds_aim_teardown_channel(void) {
 }
 
 static BOOL ds_aim_proc_usable(RemoteCall *proc) {
-    if (!proc || !proc.trojanMem || proc.pid <= 1) return NO;
-    // SpringBoard generation guard: g_hostedSBPid is set at HUD registration.
-    if (g_hostedSBPid && proc.pid != g_hostedSBPid) return NO;
-    return YES;
+    return proc && proc.trojanMem && proc.pid > 1;
 }
 
 static BOOL ds_aim_ensure_channel(void) {
-    if (g_dsAimProc && ds_aim_proc_usable(g_dsAimProc) && g_dsAimSBClient) {
+    // This channel has its own RemoteCall instance: g_springBoard is owned by
+    // the bridge queue and RemoteCall is not thread-safe.
+    if (g_dsAimProc) {
+        BOOL pidMismatch = g_hostedSBPid && g_dsAimProcPid != g_hostedSBPid;
+        if (pidMismatch) {
+            // SpringBoard respawned: restore writes would hit a dead process.
+            g_dsAimProcOwned = NO;
+            ds_aim_teardown_channel();
+        } else if (!ds_aim_proc_usable(g_dsAimProc)) {
+            ds_aim_teardown_channel();
+        }
+    }
+    if (g_dsAimProc && g_dsAimSBClient) {
+        g_dsAimDbgChannel.store(1, std::memory_order_release);
         return YES;
     }
-    ds_aim_teardown_channel();
 
-    RemoteCall *proc = nil;
-    BOOL owned = NO;
-    if (ds_aim_proc_usable(g_springBoard)) {
-        proc = g_springBoard; // setup-failure path keeps the channel alive
-    } else {
-        proc = [[RemoteCall alloc] initWithProcess:@"SpringBoard"
-                            useMigFilterBypass:NO];
-        owned = YES;
-    }
+    RemoteCall *proc = [[RemoteCall alloc] initWithProcess:@"SpringBoard"
+                             useMigFilterBypass:NO];
     if (!ds_aim_proc_usable(proc)) {
-        if (owned && proc) {
+        if (proc) {
             @try { [proc destroyRemoteCall]; } @catch (__unused NSException *e) {}
         }
+        g_dsAimDbgChannel.store(-1, std::memory_order_release);
         return NO;
     }
     g_dsAimProc = proc;
-    g_dsAimProcOwned = owned;
+    g_dsAimProcOwned = YES;
     g_dsAimProcPid = proc.pid;
 
     const uint64_t rwProt = (uint64_t)(PROT_READ | PROT_WRITE);
@@ -246,6 +276,7 @@ static BOOL ds_aim_ensure_channel(void) {
         IOHIDEventSystemClientCreate, (uint64_t)0);
     if (!client) { ds_aim_teardown_channel(); return NO; }
     g_dsAimSBClient = client;
+    g_dsAimDbgChannel.store(1, std::memory_order_release);
     return YES;
 }
 
@@ -256,7 +287,8 @@ static uint64_t ds_aim_call_fp(RemoteCall *proc, void *fnPointer,
     DSAimRemoteArgs args = {};
     for (int i = 0; i < 8; i++) args.x[i] = xargs[i];
     for (int i = 0; i < 10; i++) args.d[i] = dargs[i];
-    args.target = (uint64_t)fnPointer;
+    // Strip the local PAC signature: the remote `br` does not authenticate.
+    args.target = nativestrip((uint64_t)fnPointer);
     args.stack[0] = stack0;
     args.stack[1] = stack1;
     if (![proc remote_write:g_dsAimDataPage from:&args size:sizeof(args)]) return 0;
@@ -264,25 +296,19 @@ static uint64_t ds_aim_call_fp(RemoteCall *proc, void *fnPointer,
                                       g_dsAimDataPage);
 }
 
-// Runs on the aim serial queue. u/v: normalized display coords (0..1,
-// origin top-left, landscape frame as rendered by the ESP layer).
-static void ds_aim_remote_dispatch(DSAimTouchPhase phase, float u, float v) {
+// Runs on the aim serial queue. x/y: points in the HUD window's coordinate
+// space (origin top-left), which is what BackBoard's digitizer consumes.
+static void ds_aim_remote_dispatch(DSAimTouchPhase phase, double x, double y) {
     if (!ds_aim_ensure_channel()) return;
     RemoteCall *proc = g_dsAimProc;
 
-    u = MIN(MAX(u, 0.0f), 1.0f);
-    v = MIN(MAX(v, 0.0f), 1.0f);
-
-    uint64_t abTime = mach_absolute_time();
-    // AbsoluteTime{lo,hi} packed low-first in one register.
-    uint64_t ts = (uint64_t)(uint32_t)abTime |
-                  ((uint64_t)(uint32_t)(abTime >> 32) << 32);
+    uint64_t ts = mach_absolute_time(); // AbsoluteTime is uint64 on arm64
 
     uint32_t mask;
     uint64_t touching;
     switch (phase) {
         case DSAimTouchPhaseBegan:
-            mask = kDSAimDigitizerEventRange | kDSAimDigitizerEventTouch | kDSAimDigitizerEventStart;
+            mask = kDSAimDigitizerEventRange | kDSAimDigitizerEventTouch;
             touching = 1;
             break;
         case DSAimTouchPhaseMoved:
@@ -308,7 +334,7 @@ static void ds_aim_remote_dispatch(DSAimTouchPhase phase, float u, float v) {
 
     const uint64_t fingerX[8] = { 0, ts, kDSAimFingerIndex, kDSAimFingerIdentity,
                                   mask, touching, touching, 0 };
-    const double fingerD[10] = { (double)u, (double)v, 0, 0, 0, 5.0, 5.0, 1.0, 1.0, 1.0 };
+    const double fingerD[10] = { x, y, 0, 0, 0, 5.0, 5.0, 1.0, 1.0, 1.0 };
     uint64_t finger = ds_aim_call_fp(proc,
         (void *)IOHIDEventCreateDigitizerFingerEventWithQuality,
         fingerX, fingerD, 0, 0);
@@ -324,14 +350,36 @@ static void ds_aim_remote_dispatch(DSAimTouchPhase phase, float u, float v) {
     if (finger) {
         DSRemoteArbCallWithTimeout(2, proc, CFRelease, finger);
     }
+    g_dsAimDbgHidCount.fetch_add(1, std::memory_order_release);
 }
 
 // Enqueue only: the state machine runs on the display thread and must never
 // block on RemoteCall exception round-trips.
-static void ds_aim_dispatch_touch(DSAimTouchPhase phase, float u, float v) {
+static std::atomic<bool> g_dsAimBusy(false);
+
+static void ds_aim_dispatch_touch(DSAimTouchPhase phase, CGPoint point) {
+    // Coalesce Moved: the state machine integrates the finger position, so a
+    // skipped intermediate event is re-sent at the latest absolute position.
+    if (phase == DSAimTouchPhaseMoved &&
+        g_dsAimBusy.load(std::memory_order_acquire)) {
+        return;
+    }
+    g_dsAimBusy.store(true, std::memory_order_release);
     dispatch_async(ds_aim_queue(), ^{
-        ds_aim_remote_dispatch(phase, u, v);
+        ds_aim_remote_dispatch(phase, point.x, point.y);
+        g_dsAimBusy.store(false, std::memory_order_release);
     });
+}
+
+// Map ESP-layer points onto the HUD window's coordinate space (undo the
+// landscape rotation applied to the overlay layer).
+static CGPoint ds_ff_aim_layer_to_window(CGPoint p) {
+    CALayer *layer = g_hostedLayer;
+    if (!layer) return p;
+    CGSize size = layer.bounds.size;
+    CGPoint local = CGPointMake(p.x - size.width * 0.5, p.y - size.height * 0.5);
+    CGPoint rotated = CGPointApplyAffineTransform(local, layer.affineTransform);
+    return CGPointMake(layer.position.x + rotated.x, layer.position.y + rotated.y);
 }
 
 #pragma mark - Aim Touch state machine (performAimUpdate equivalent)
@@ -339,9 +387,9 @@ static void ds_aim_dispatch_touch(DSAimTouchPhase phase, float u, float v) {
 typedef struct {
     bool fingerDown;
     uint64_t lockedPlayer;
-    CGPoint fingerPos;   // points, ESP layer space
-    CGPoint anchorPos;   // rest position of the virtual finger
-    CGSize lastBounds;   // layer size at last tick, for normalized release
+    CGPoint fingerLayerPos;  // points, ESP layer space (state machine)
+    CGPoint fingerWindowPos; // points, window space (last dispatched)
+    CGPoint anchorPos;       // layer space, rest position per lock
     CFAbsoluteTime lockLostAt;
 } DSAimTouchState;
 
@@ -358,17 +406,14 @@ static void ds_aim_state_reset_locked(void) {
 static void ds_ff_aim_cancel_touch_only(void) {
     bool wasDown = false;
     CGPoint pos = CGPointZero;
-    CGSize bounds = CGSizeZero;
     os_unfair_lock_lock(&g_dsAimLock);
     wasDown = g_dsAimState.fingerDown;
-    pos = g_dsAimState.fingerPos;
-    bounds = g_dsAimState.lastBounds;
+    pos = g_dsAimState.fingerWindowPos;
     g_dsAimState.fingerDown = false;
     os_unfair_lock_unlock(&g_dsAimLock);
+    g_dsAimDbgFinger.store(0, std::memory_order_release);
     if (wasDown) {
-        float w = (float)MAX(bounds.width, 1.0);
-        float h = (float)MAX(bounds.height, 1.0);
-        ds_aim_dispatch_touch(DSAimTouchPhaseEnded, (float)(pos.x / w), (float)(pos.y / h));
+        ds_aim_dispatch_touch(DSAimTouchPhaseEnded, pos);
     }
 }
 
@@ -405,15 +450,21 @@ static bool ds_aim_player_point(const DSFFProjectedPlayer &p, bool head,
     return isfinite(u) && isfinite(v);
 }
 
-// Runs once per hosted display tick (CADisplayLink -> ds_hosted_apply_ff).
-// players/count are the same snapshot the ESP draws; bounds is the ESP
-// layer size in points (landscape-swapped while landscape).
+// Runs every hosted display tick. players/count are the same snapshot the
+// ESP draws; bounds is the ESP layer size in points (landscape-swapped while
+// landscape). All coordinates here are layer space; only the virtual finger's
+// final position is converted to window space before dispatch.
 static void ds_ff_aim_tick(const DSFFProjectedPlayer *players, int count, CGSize bounds) {
     ds_ff_aim_load_defaults_once();
 
-    if (!ds_ff_aim_enabled() || !players || count <= 0 ||
-        bounds.width <= 0 || bounds.height <= 0) {
-        if (count <= 0 || !ds_ff_aim_enabled()) ds_ff_aim_cancel_touch_only();
+    if (!ds_ff_aim_enabled()) {
+        ds_ff_aim_cancel_touch_only();
+        return;
+    }
+    if (!players || count < 0) count = 0;
+    if (count > kDSFFMaxPlayers) count = kDSFFMaxPlayers;
+    if (bounds.width <= 0 || bounds.height <= 0) {
+        ds_ff_aim_cancel_touch_only();
         return;
     }
 
@@ -431,8 +482,7 @@ static void ds_ff_aim_tick(const DSFFProjectedPlayer *players, int count, CGSize
     os_unfair_lock_unlock(&g_dsAimLock);
 
     // Pick target: sticky lock first (within 1.4x FOV grace), else nearest
-    // to crosshair inside FOV. Distance is measured in points so the FOV
-    // radius behaves identically on Y-flipped V.
+    // to crosshair inside FOV.
     const float cx = width * 0.5f;
     const float cy = height * 0.5f;
     int bestIdx = -1;
@@ -460,9 +510,11 @@ static void ds_ff_aim_tick(const DSFFProjectedPlayer *players, int count, CGSize
     }
 
     int targetIdx = (lockedIdx >= 0) ? lockedIdx : bestIdx;
+    g_dsAimDbgTarget.store(targetIdx >= 0 ? players[targetIdx].playerPtr : 0,
+                           std::memory_order_release);
     if (targetIdx < 0) {
-        // No target: keep finger down stationary for a 250ms grace window
-        // (snapshot hiccup), then release like cancelAimTouchOnly.
+        // No target: keep the finger down stationary for a 250ms grace
+        // window (snapshot hiccup), then release like cancelAimTouchOnly.
         bool shouldRelease = false;
         os_unfair_lock_lock(&g_dsAimLock);
         if (g_dsAimState.fingerDown) {
@@ -482,31 +534,29 @@ static void ds_ff_aim_tick(const DSFFProjectedPlayer *players, int count, CGSize
     const DSFFProjectedPlayer &target = players[targetIdx];
     float tu = 0, tv = 0;
     ds_aim_player_point(target, head, &tu, &tv);
-    const float targetX = tu * width;
-    const float targetY = tv * height;
-    // Screen-space error between target and crosshair, in points.
-    float errX = targetX - cx;
-    float errY = targetY - cy;
+    float errX = tu * width - cx;
+    float errY = tv * height - cy;
 
     os_unfair_lock_lock(&g_dsAimLock);
     DSAimTouchState &st = g_dsAimState;
-    st.lastBounds = bounds;
     st.lockedPlayer = target.playerPtr;
     st.lockLostAt = 0;
     if (!st.fingerDown) {
         // Rest the virtual finger on the right-side swipe area, clear of
         // the fire button: 80% across, mid-height. Anchor resets per lock.
         st.anchorPos = CGPointMake(width * 0.80f, height * 0.52f);
-        st.fingerPos = st.anchorPos;
+        st.fingerLayerPos = st.anchorPos;
+        st.fingerWindowPos = ds_ff_aim_layer_to_window(st.anchorPos);
         st.fingerDown = true;
-        CGPoint down = st.fingerPos;
+        CGPoint down = st.fingerWindowPos;
         os_unfair_lock_unlock(&g_dsAimLock);
-        ds_aim_dispatch_touch(DSAimTouchPhaseBegan, down.x / width, down.y / height);
+        g_dsAimDbgFinger.store(1, std::memory_order_release);
+        ds_aim_dispatch_touch(DSAimTouchPhaseBegan, down);
         return;
     }
 
-    // Drag finger by smoothed error. Game sensitivity scales the pixel
-    // drag into camera rotation; speed (AimSpeed) is the smoothing factor.
+    // Drag the finger by the smoothed error. Game sensitivity scales the
+    // pixel drag into camera rotation; speed is the smoothing factor.
     float stepX = errX * speed;
     float stepY = errY * speed;
     const float kMaxStep = 28.0f;
@@ -515,10 +565,11 @@ static void ds_ff_aim_tick(const DSFFProjectedPlayer *players, int count, CGSize
         stepX *= kMaxStep / stepLen;
         stepY *= kMaxStep / stepLen;
     }
-    CGPoint next = CGPointMake(st.fingerPos.x + stepX, st.fingerPos.y + stepY);
+    CGPoint next = CGPointMake(st.fingerLayerPos.x + stepX,
+                               st.fingerLayerPos.y + stepY);
 
-    // Clamp finger inside a 150pt zone around the anchor so a hard lock
-    // can never drag the finger onto the fire / ADS buttons.
+    // Clamp inside a 150pt zone around the anchor so a hard lock can never
+    // drag the finger onto the fire / ADS buttons.
     float ax = next.x - st.anchorPos.x;
     float ay = next.y - st.anchorPos.y;
     float aLen = sqrtf(ax * ax + ay * ay);
@@ -530,12 +581,34 @@ static void ds_ff_aim_tick(const DSFFProjectedPlayer *players, int count, CGSize
     next.x = MIN(MAX(next.x, 8.0f), width - 8.0f);
     next.y = MIN(MAX(next.y, 8.0f), height - 8.0f);
 
-    float movedLen = hypotf((float)(next.x - st.fingerPos.x), (float)(next.y - st.fingerPos.y));
-    st.fingerPos = next;
-    CGPoint pos = st.fingerPos;
+    CGPoint win = ds_ff_aim_layer_to_window(next);
+    float movedLen = hypotf((float)(win.x - st.fingerWindowPos.x),
+                            (float)(win.y - st.fingerWindowPos.y));
+    st.fingerLayerPos = next;
+    st.fingerWindowPos = win;
     os_unfair_lock_unlock(&g_dsAimLock);
 
     if (movedLen >= 0.5f) {
-        ds_aim_dispatch_touch(DSAimTouchPhaseMoved, pos.x / width, pos.y / height);
+        ds_aim_dispatch_touch(DSAimTouchPhaseMoved, win);
     }
+}
+
+// Called once per display-link tick from DSBridgeESP.inc.mm. Aim runs at
+// display rate, independent of how often the ESP snapshot is published.
+static void ds_hosted_aim_frame(void) {
+    if (!g_hostedLayer) return;
+    CGSize bounds = g_hostedLayer.bounds.size;
+    if (g_hostedMenuExpanded ||
+        !UIInterfaceOrientationIsLandscape(ds_active_orientation()) ||
+        bounds.width <= 0 || bounds.height <= 0) {
+        ds_ff_aim_cancel_touch_only();
+        return;
+    }
+    DSFFProjectedPlayer players[kDSFFMaxPlayers] = {};
+    uint64_t epoch = 0;
+    int totalEnemyCount = 0;
+    int count = ds_ff_copy_projected_players(players, &epoch, &totalEnemyCount);
+    if (count < 0) count = 0;
+    if (count > kDSFFMaxPlayers) count = kDSFFMaxPlayers;
+    ds_ff_aim_tick(players, count, bounds);
 }

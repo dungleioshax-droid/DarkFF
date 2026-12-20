@@ -719,6 +719,9 @@ static void ds_ff_aim_cancel(void);
 static void ds_ff_aim_cancel_touch_only(void);
 static void ds_ff_aim_load_defaults_once(void);
 static void ds_ff_aim_tick(const DSFFProjectedPlayer *players, int count, CGSize bounds);
+static void ds_ff_aim_set_fov_points(float v);
+static void ds_ff_aim_debug_state(char *outBuf, size_t outCap);
+static void ds_hosted_aim_frame(void);
 
 static NSString * const kDSFFEspEnabledKey = @"ff_esp_enabled";
 static NSString * const kDSFFEspBoxKey = @"ff_esp_box";
@@ -732,6 +735,7 @@ static NSString * const kDSFFAimEnabledKey = @"ff_aim_enabled";
 static NSString * const kDSFFAimIgnoreKnockedKey = @"ff_aim_ignore_knocked";
 static NSString * const kDSFFAimIgnoreBotsKey = @"ff_aim_ignore_bots";
 static NSString * const kDSFFAimHeadKey = @"ff_aim_head";
+static NSString * const kDSFFAimFovKey = @"ff_aim_fov";
 static NSString * const kDSFFMenuAnchorXKey = @"ff_menu_anchor_x";
 static NSString * const kDSFFMenuAnchorYKey = @"ff_menu_anchor_y";
 static NSString * const kDSFFMenuPanelXKey = @"ff_menu_panel_x";
@@ -836,6 +840,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     UISwitch *_aimBotsSwitch;
     UILabel *_aimHeadLabel;
     UISwitch *_aimHeadSwitch;
+    UILabel *_aimFovLabel;
+    UISlider *_aimFovSlider;
     UIButton *_resetButton;
     CGPoint _buttonAnchorUnit;
     CGPoint _panelAnchorUnit;
@@ -863,6 +869,17 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [sw addTarget:self action:action forControlEvents:UIControlEventValueChanged];
     [_panelView addSubview:sw];
     return sw;
+}
+
+- (UISlider *)dsMakeRowSlider:(SEL)action minValue:(float)minValue maxValue:(float)maxValue {
+    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectZero];
+    slider.minimumValue = minValue;
+    slider.maximumValue = maxValue;
+    slider.minimumTrackTintColor = [UIColor colorWithRed:26/255.0 green:188/255.0 blue:156/255.0 alpha:1.0];
+    slider.maximumTrackTintColor = [UIColor colorWithWhite:1.0 alpha:0.25];
+    [slider addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    [_panelView addSubview:slider];
+    return slider;
 }
 
 - (void)loadView {
@@ -943,6 +960,11 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _aimHeadLabel = [self dsMakeRowLabel:@"Aim Head"];
     _aimHeadSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
 
+    _aimFovLabel = [self dsMakeRowLabel:@"Aim FOV"];
+    _aimFovSlider = [self dsMakeRowSlider:@selector(dsAimFovChanged:)
+                                minValue:40.0f
+                                maxValue:600.0f];
+
     _resetButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_resetButton setTitle:@"Reset" forState:UIControlStateNormal];
     [_resetButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
@@ -1000,6 +1022,10 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _aimKnockedSwitch.on = loadBoolDefault(kDSFFAimIgnoreKnockedKey, YES);
     _aimBotsSwitch.on = loadBoolDefault(kDSFFAimIgnoreBotsKey, NO);
     _aimHeadSwitch.on = loadBoolDefault(kDSFFAimHeadKey, YES);
+    id storedFov = [defaults objectForKey:kDSFFAimFovKey];
+    _aimFovSlider.value = storedFov ? (float)[storedFov doubleValue] : 160.0f;
+    _aimFovLabel.text = [NSString stringWithFormat:@"Aim FOV %d",
+                        (int)round(_aimFovSlider.value)];
 
     id storedAnchorX = [defaults objectForKey:kDSFFMenuAnchorXKey];
     id storedAnchorY = [defaults objectForKey:kDSFFMenuAnchorYKey];
@@ -1050,6 +1076,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_ff_aim_set_ignore_knocked(_aimKnockedSwitch.on);
     ds_ff_aim_set_ignore_bots(_aimBotsSwitch.on);
     ds_ff_aim_set_head(_aimHeadSwitch.on);
+    ds_ff_aim_set_fov_points(_aimFovSlider.value);
     if (!_aimSwitch.on) ds_ff_aim_cancel();
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -1065,6 +1092,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [defaults setBool:_aimKnockedSwitch.on forKey:kDSFFAimIgnoreKnockedKey];
     [defaults setBool:_aimBotsSwitch.on forKey:kDSFFAimIgnoreBotsKey];
     [defaults setBool:_aimHeadSwitch.on forKey:kDSFFAimHeadKey];
+    [defaults setDouble:_aimFovSlider.value forKey:kDSFFAimFovKey];
 }
 
 - (void)dsSetExpanded:(BOOL)expanded {
@@ -1082,7 +1110,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     CGFloat boundsW = CGRectGetWidth(bounds);
     CGFloat boundsH = CGRectGetHeight(bounds);
     CGFloat panelW = MIN((CGFloat)230.0, MAX((CGFloat)200.0, boundsW - 28.0));
-    CGFloat panelH = MIN((CGFloat)442.0, MAX((CGFloat)300.0, boundsH - 12.0));
+    CGFloat panelH = MIN((CGFloat)460.0, MAX((CGFloat)320.0, boundsH - 12.0));
     CGFloat defaultPanelY = MIN((CGFloat)64.0,
         MAX((CGFloat)10.0, boundsH - panelH - 10.0));
     CGPoint buttonAnchor = _hasButtonAnchor
@@ -1131,13 +1159,17 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         _espSwitch, _boxSwitch, _skeletonSwitch, _weaponSwitch, _lineSwitch, _healthSwitch, _nameDistSwitch, _botsSwitch,
         _aimSwitch, _aimKnockedSwitch, _aimBotsSwitch, _aimHeadSwitch
     ];
-    CGFloat rowStep = MIN((CGFloat)28.0,
-                          MAX((CGFloat)22.0, (panelH - 126.0) / 11.0));
+    CGFloat rowStep = MIN((CGFloat)26.0,
+                          MAX((CGFloat)18.0, (panelH - 200.0) / 11.0));
     for (NSUInteger i = 0; i < labels.count; i++) {
         CGFloat y = 40.0 + (CGFloat)i * rowStep;
         labels[i].frame = CGRectMake(13.0, y, pw - 82.0, 20.0);
         switches[i].frame = CGRectMake(pw - 62.0, y - 5.0, 51.0, 31.0);
     }
+
+    CGFloat sliderLabelY = 66.0 + 11.0 * rowStep;
+    _aimFovLabel.frame = CGRectMake(13.0, sliderLabelY, pw - 26.0, 16.0);
+    _aimFovSlider.frame = CGRectMake(13.0, sliderLabelY + 15.0, pw - 26.0, 30.0);
 
     _statusLabel.frame = CGRectMake(13.0, CGRectGetHeight(pb) - 66.0, pw - 26.0, 26.0);
     _resetButton.frame = CGRectMake(13.0, CGRectGetHeight(pb) - 36.0, pw - 26.0, 27.0);
@@ -1147,9 +1179,11 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     if (!_statusLabel || !g_hostedMenuExpanded) return;
     char buf[128] = {};
     ds_ff_copy_status(buf, sizeof(buf));
-    if (buf[0] != '\0') {
-        _statusLabel.text = [NSString stringWithUTF8String:buf] ?: @"";
-    }
+    char aimBuf[96] = {};
+    ds_ff_aim_debug_state(aimBuf, sizeof(aimBuf));
+    NSString *line1 = buf[0] != '\0' ? ([NSString stringWithUTF8String:buf] ?: @"")
+                                    : @"Waiting for Free Fire...";
+    _statusLabel.text = [NSString stringWithFormat:@"%@\n%s", line1, aimBuf];
 }
 
 - (void)dsToggleTapped:(UIButton *)sender {
@@ -1167,6 +1201,13 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [self dsSyncSettingsToReader];
 }
 
+- (void)dsAimFovChanged:(UISlider *)sender {
+    float value = roundf(sender.value);
+    ds_ff_aim_set_fov_points(value);
+    _aimFovLabel.text = [NSString stringWithFormat:@"Aim FOV %d", (int)value];
+    [NSUserDefaults.standardUserDefaults setDouble:value forKey:kDSFFAimFovKey];
+}
+
 - (void)dsResetTapped:(UIButton *)sender {
     (void)sender;
     _espSwitch.on = YES;
@@ -1181,6 +1222,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _aimKnockedSwitch.on = YES;
     _aimBotsSwitch.on = NO;
     _aimHeadSwitch.on = YES;
+    _aimFovSlider.value = 160.0f;
+    _aimFovLabel.text = @"Aim FOV 160";
     [self dsSyncSettingsToReader];
 }
 
@@ -1550,15 +1593,8 @@ static void ds_hosted_apply_ff(void) {
     if (count < 0) count = 0;
     if (count > kDSFFMaxPlayers) count = kDSFFMaxPlayers;
 
-    // Aim Touch runs on the same snapshot as ESP, independent of the ESP
-    // master switch (QBL keeps aimbot and ESP toggles separate).
-    ds_ff_aim_load_defaults_once();
-    if (UIInterfaceOrientationIsLandscape(orientation)) {
-        ds_ff_aim_tick(players, count, CGSizeMake(width, height));
-    } else {
-        ds_ff_aim_cancel_touch_only();
-    }
-
+    // Aim Touch runs from the display link (ds_hosted_aim_frame), independent
+    // of the ESP master switch (QBL keeps aimbot and ESP toggles separate).
     if (!UIInterfaceOrientationIsLandscape(orientation) || !ds_ff_esp_enabled()) {
         ds_hosted_ff_hide_all();
         ds_hosted_draw_aim_fov(width, height);
@@ -1839,6 +1875,7 @@ static void ds_hosted_consume_render_snapshot(bool fallback,
     (void)targetTimestamp;
     (void)startedAt;
     if (!NSThread.isMainThread || !g_hostedLayer) return;
+    ds_hosted_aim_frame();
     DSHostedRenderSnapshot snapshot = {};
     BOOL shouldRender = NO;
     os_unfair_lock_lock(&g_hostedSnapshotLock);
