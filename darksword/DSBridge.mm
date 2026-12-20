@@ -873,7 +873,7 @@ static CGRect ds_hud_content_frame(const DSHUDPresentation *presentation,
 
 static void ds_ff_tick(void);
 static bool ds_ff_has_render_source(void);
-static const int kDSFFMaxBoneSegments = 20;
+static const int kDSFFMaxBoneSegments = 32;
 typedef struct {
     float u1, v1, u2, v2;
 } DSFFBoneSeg;

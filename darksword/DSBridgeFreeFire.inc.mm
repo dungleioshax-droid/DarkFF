@@ -494,6 +494,58 @@ static bool ds_ff_ensure_attached(void) {
 
 #pragma mark - Unity Transform world position
 
+static bool ds_ff_read_hierarchy_pos(uint64_t localTransforms,
+                                     uint64_t parentIndices,
+                                     int32_t tfIndex,
+                                     DSFFVec3 *outPos) {
+    if (!outPos || !ds_ff_valid(localTransforms) || !ds_ff_valid(parentIndices) ||
+        tfIndex < 0 || tfIndex > 100000) {
+        return false;
+    }
+
+    DSFFUnityTRS trs = {};
+    if (!ds_ff_read(localTransforms + (uint64_t)tfIndex * sizeof(DSFFUnityTRS),
+                    &trs, sizeof(trs))) {
+        return false;
+    }
+
+    float rx = trs.pos.x;
+    float ry = trs.pos.y;
+    float rz = trs.pos.z;
+
+    int32_t parentIdx = ds_ff_read_i32(
+        parentIndices + (uint64_t)tfIndex * sizeof(int32_t), -1);
+    int depth = 0;
+    while (parentIdx >= 0 && parentIdx < 100000 && depth < 64) {
+        DSFFUnityTRS p = {};
+        if (!ds_ff_read(localTransforms + (uint64_t)parentIdx * sizeof(DSFFUnityTRS),
+                        &p, sizeof(p))) {
+            return false;
+        }
+        float sx = rx * p.scale.x;
+        float sy = ry * p.scale.y;
+        float sz = rz * p.scale.z;
+        float qx = p.rot.x, qy = p.rot.y, qz = p.rot.z, qw = p.rot.w;
+        float tx = 2.0f * (qy * sz - qz * sy);
+        float ty = 2.0f * (qz * sx - qx * sz);
+        float tz = 2.0f * (qx * sy - qy * sx);
+        rx = p.pos.x + sx + qw * tx + (qy * tz - qz * ty);
+        ry = p.pos.y + sy + qw * ty + (qz * tx - qx * tz);
+        rz = p.pos.z + sz + qw * tz + (qx * ty - qy * tx);
+
+        parentIdx = ds_ff_read_i32(
+            parentIndices + (uint64_t)parentIdx * sizeof(int32_t), -1);
+        depth++;
+    }
+
+    if (!isfinite(rx) || !isfinite(ry) || !isfinite(rz)) return false;
+    if (fabsf(rx) > 50000.0f || fabsf(ry) > 50000.0f || fabsf(rz) > 50000.0f) return false;
+    outPos->x = rx;
+    outPos->y = ry;
+    outPos->z = rz;
+    return true;
+}
+
 static bool ds_ff_read_transform_pos_ex(uint64_t managedTransform,
                                         DSFFVec3 *outPos,
                                         uint64_t *outHierarchy,
@@ -521,53 +573,7 @@ static bool ds_ff_read_transform_pos_ex(uint64_t managedTransform,
         access.hierarchy + kDSFFTransformHierarchyLocalTransformsOffset);
     uint64_t parentIndices = ds_ff_read_ptr(
         access.hierarchy + kDSFFTransformHierarchyParentIndicesOffset);
-    if (!ds_ff_valid(localTransforms) || !ds_ff_valid(parentIndices)) {
-        return false;
-    }
-
-    DSFFUnityTRS trs = {};
-    if (!ds_ff_read(localTransforms + (uint64_t)access.index * sizeof(DSFFUnityTRS),
-                    &trs, sizeof(trs))) {
-        return false;
-    }
-
-    float rx = trs.pos.x;
-    float ry = trs.pos.y;
-    float rz = trs.pos.z;
-
-    int32_t parentIdx = ds_ff_read_i32(
-        parentIndices + (uint64_t)access.index * sizeof(int32_t), -1);
-    int depth = 0;
-    while (parentIdx >= 0 && parentIdx < 100000 && depth < 64) {
-        DSFFUnityTRS p = {};
-        if (!ds_ff_read(localTransforms + (uint64_t)parentIdx * sizeof(DSFFUnityTRS),
-                        &p, sizeof(p))) {
-            return false;
-        }
-        // Scale
-        float sx = rx * p.scale.x;
-        float sy = ry * p.scale.y;
-        float sz = rz * p.scale.z;
-        // Quaternion rotate: v' = v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v)
-        float qx = p.rot.x, qy = p.rot.y, qz = p.rot.z, qw = p.rot.w;
-        float tx = 2.0f * (qy * sz - qz * sy);
-        float ty = 2.0f * (qz * sx - qx * sz);
-        float tz = 2.0f * (qx * sy - qy * sx);
-        rx = p.pos.x + sx + qw * tx + (qy * tz - qz * ty);
-        ry = p.pos.y + sy + qw * ty + (qz * tx - qx * tz);
-        rz = p.pos.z + sz + qw * tz + (qx * ty - qy * tx);
-
-        parentIdx = ds_ff_read_i32(
-            parentIndices + (uint64_t)parentIdx * sizeof(int32_t), -1);
-        depth++;
-    }
-
-    if (!isfinite(rx) || !isfinite(ry) || !isfinite(rz)) return false;
-    if (fabsf(rx) > 50000.0f || fabsf(ry) > 50000.0f || fabsf(rz) > 50000.0f) return false;
-    outPos->x = rx;
-    outPos->y = ry;
-    outPos->z = rz;
-    return true;
+    return ds_ff_read_hierarchy_pos(localTransforms, parentIndices, access.index, outPos);
 }
 
 static bool ds_ff_read_transform_pos(uint64_t managedTransform, DSFFVec3 *outPos) {
@@ -1087,131 +1093,173 @@ static bool ds_ff_is_in_ptr_list(uint64_t ptr, const uint64_t *list, int count) 
     return false;
 }
 
-// Read skeleton bone segments directly from Player's cached bone ITransformNodes
-// (0x718..0x7B0 + 0xA80..0xAB0) and connect them using Unity's native
-// TransformHierarchy.parentIndices tree — exact anatomical connections with
-// zero dependency on obfuscated field names or m_cachedTransformNodeDic.
+// Read anatomically exact skeleton by walking EVERY intermediate Unity rig joint
+// (Neck, Spine, Clavicles, Knees, Thighs) from Player's cached bone nodes
+// (0x718..0x7B0) up through TransformHierarchy.parentIndices to Hips (0x720).
 static void ds_ff_read_player_skeleton(uint64_t player,
                                        const float vp[16],
                                        const DSFFVec3 &rootPos,
                                        DSFFProjectedPlayer &dst) {
     dst.boneSegCount = 0;
 
-    // Player + 0x718..0x7B0: 20 pointers (index 13 at 0x780 is a direct Transform, rest are ITransformNode)
+    // Player + 0x718..0x7B0: 20 pointers (index 0 = Head, index 1 = Hips, index 13 = direct Transform)
     uint64_t primaryNodes[20] = {};
     if (!ds_ff_read(player + kDSFFPlayerHeadNodeOffset, primaryNodes, sizeof(primaryNodes))) {
         return;
     }
-    // Player + 0xA80..0xAB0: 7 additional ITransformNode pointers
-    uint64_t extraNodes[7] = {};
-    ds_ff_read(player + 0xA80ULL, extraNodes, sizeof(extraNodes));
 
-    struct BoneSample {
-        int32_t tfIndex;
-        bool isHipRoot;
-        DSFFVec3 pos;
-        float u, v;
-        bool projected;
-    };
-    BoneSample bones[27] = {};
-    int boneCount = 0;
-    uint64_t rigHierarchy = 0;
-    DSFFVec3 centerRef = { rootPos.x, rootPos.y + 0.90f, rootPos.z };
-
-    auto tryAddNode = [&](uint64_t ptr, bool isDirectTransform, bool isHip) {
-        if (!ds_ff_valid(ptr) || boneCount >= 27) return;
+    auto readAccess = [&](uint64_t ptr, bool isDirectTransform,
+                          uint64_t *outHier, int32_t *outIdx) -> bool {
+        if (!ds_ff_valid(ptr)) return false;
         uint64_t managedTf = isDirectTransform
             ? ptr : ds_ff_read_ptr(ptr + kDSFFTransformNodeTransformOffset);
-        if (!ds_ff_valid(managedTf)) return;
-
-        DSFFVec3 pos = {};
-        uint64_t hier = 0;
-        int32_t tfIdx = -1;
-        if (!ds_ff_read_transform_pos_ex(managedTf, &pos, &hier, &tfIdx)) return;
-        if (!ds_ff_valid(hier) || tfIdx < 0) return;
-
-        if (rigHierarchy == 0) {
-            rigHierarchy = hier;
-        } else if (hier != rigHierarchy) {
-            return; // unrelated hierarchy
+        if (!ds_ff_valid(managedTf)) return false;
+        uint64_t nativeTf = ds_ff_read_ptr(managedTf + kDSFFUnityObjectCachedPtrOffset);
+        if (!ds_ff_valid(nativeTf)) return false;
+        struct {
+            uint64_t hierarchy;
+            int32_t index;
+            int32_t pad;
+        } access = {};
+        if (!ds_ff_read(nativeTf + kDSFFNativeTransformAccessOffset, &access, sizeof(access))) {
+            return false;
         }
-
-        // Reject distant attachment nodes (weapons/parachutes/root)
-        float dx = pos.x - centerRef.x;
-        float dy = pos.y - centerRef.y;
-        float dz = pos.z - centerRef.z;
-        if (dx * dx + dy * dy + dz * dz > (1.45f * 1.45f)) return;
-
-        // Skip ground-level root node directly at feet center
-        float rdx = pos.x - rootPos.x;
-        float rdy = pos.y - rootPos.y;
-        float rdz = pos.z - rootPos.z;
-        if (!isHip && fabsf(rdy) < 0.06f && (rdx * rdx + rdz * rdz) < 0.01f) return;
-
-        // Deduplicate by TransformHierarchy index
-        for (int k = 0; k < boneCount; k++) {
-            if (bones[k].tfIndex == tfIdx) {
-                if (isHip) bones[k].isHipRoot = true;
-                return;
-            }
+        if (!ds_ff_valid(access.hierarchy) || access.index < 0 || access.index > 100000) {
+            return false;
         }
-
-        if (isHip) centerRef = pos;
-
-        BoneSample &b = bones[boneCount++];
-        b.tfIndex = tfIdx;
-        b.isHipRoot = isHip;
-        b.pos = pos;
-        b.projected = ds_ff_project_world_to_screen(vp, pos, &b.u, &b.v) &&
-                      b.u >= -0.35f && b.u <= 1.35f &&
-                      b.v >= -0.35f && b.v <= 1.35f;
+        *outHier = access.hierarchy;
+        *outIdx = access.index;
+        return true;
     };
 
-    for (int i = 0; i < 20; i++) {
-        tryAddNode(primaryNodes[i], i == 13, i == 1);
-    }
-    for (int i = 0; i < 7; i++) {
-        tryAddNode(extraNodes[i], false, false);
+    uint64_t rigHierarchy = 0;
+    int32_t hipIndex = -1;
+    if (!readAccess(primaryNodes[1], false, &rigHierarchy, &hipIndex)) {
+        return;
     }
 
-    if (boneCount < 2 || !ds_ff_valid(rigHierarchy)) return;
-
+    uint64_t localTransforms = ds_ff_read_ptr(
+        rigHierarchy + kDSFFTransformHierarchyLocalTransformsOffset);
     uint64_t parentIndices = ds_ff_read_ptr(
         rigHierarchy + kDSFFTransformHierarchyParentIndicesOffset);
-    if (!ds_ff_valid(parentIndices)) return;
+    if (!ds_ff_valid(localTransforms) || !ds_ff_valid(parentIndices)) {
+        return;
+    }
 
-    for (int i = 0; i < boneCount && dst.boneSegCount < kDSFFMaxBoneSegments; i++) {
-        if (!bones[i].projected || bones[i].isHipRoot) continue;
-        int32_t cur = ds_ff_read_i32(
-            parentIndices + (uint64_t)bones[i].tfIndex * sizeof(int32_t), -1);
+    // Cache of resolved joint positions & screen projections for this player
+    struct JointCache {
+        int32_t tfIndex;
+        DSFFVec3 pos;
+        float u, v;
+        bool valid;
+        bool projected;
+    };
+    JointCache joints[48] = {};
+    int jointCount = 0;
+
+    auto getJoint = [&](int32_t tfIdx) -> const JointCache * {
+        for (int k = 0; k < jointCount; k++) {
+            if (joints[k].tfIndex == tfIdx) return &joints[k];
+        }
+        if (jointCount >= 48) return NULL;
+        JointCache &j = joints[jointCount++];
+        j.tfIndex = tfIdx;
+        j.valid = ds_ff_read_hierarchy_pos(localTransforms, parentIndices, tfIdx, &j.pos);
+        j.projected = false;
+        if (j.valid) {
+            j.projected = ds_ff_project_world_to_screen(vp, j.pos, &j.u, &j.v) &&
+                          j.u >= -0.35f && j.u <= 1.35f &&
+                          j.v >= -0.35f && j.v <= 1.35f;
+        }
+        return &j;
+    };
+
+    const JointCache *hipJoint = getJoint(hipIndex);
+    if (!hipJoint || !hipJoint->valid) return;
+    DSFFVec3 centerRef = hipJoint->pos;
+
+    // Track deduplicated edges by (a, b) tfIndex pair
+    struct EdgeKey { int32_t a, b; };
+    EdgeKey usedEdges[kDSFFMaxBoneSegments] = {};
+    int usedEdgeCount = 0;
+
+    auto addEdge = [&](int32_t idxA, int32_t idxB) {
+        if (idxA == idxB || dst.boneSegCount >= kDSFFMaxBoneSegments) return;
+        int32_t lo = MIN(idxA, idxB);
+        int32_t hi = MAX(idxA, idxB);
+        for (int e = 0; e < usedEdgeCount; e++) {
+            if (usedEdges[e].a == lo && usedEdges[e].b == hi) return;
+        }
+        const JointCache *ja = getJoint(idxA);
+        const JointCache *jb = getJoint(idxB);
+        if (!ja || !jb || !ja->valid || !jb->valid || !ja->projected || !jb->projected) return;
+
+        float dx = ja->pos.x - jb->pos.x;
+        float dy = ja->pos.y - jb->pos.y;
+        float dz = ja->pos.z - jb->pos.z;
+        float distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq > (0.65f * 0.65f)) return; // reject abnormal jumps
+
+        usedEdges[usedEdgeCount++] = { lo, hi };
+        DSFFBoneSeg &seg = dst.boneSegs[dst.boneSegCount++];
+        seg.u1 = ja->u;
+        seg.v1 = ja->v;
+        seg.u2 = jb->u;
+        seg.v2 = jb->v;
+    };
+
+    // Walk every cached body node up to hipIndex, keeping ALL real anatomical
+    // intermediate joints (Neck, Spine, Clavicles, Knees, Thighs)!
+    for (int i = 0; i < 20; i++) {
+        if (i == 1) continue; // skip Hips itself
+        uint64_t hier = 0;
+        int32_t startIdx = -1;
+        if (!readAccess(primaryNodes[i], i == 13, &hier, &startIdx)) continue;
+        if (hier != rigHierarchy || startIdx == hipIndex) continue;
+
+        // Collect parent chain up to hipIndex
+        int32_t chain[10] = {};
+        int chainLen = 0;
+        int32_t cur = startIdx;
+        bool reachedHip = false;
         for (int hop = 0; hop < 10 && cur >= 0 && cur < 100000; hop++) {
-            int parentSlot = -1;
-            for (int j = 0; j < boneCount; j++) {
-                if (j != i && bones[j].tfIndex == cur) {
-                    parentSlot = j;
-                    break;
-                }
-            }
-            if (parentSlot >= 0) {
-                if (bones[parentSlot].projected) {
-                    // Reject abnormally long bone segments (> 0.95m)
-                    float bdx = bones[i].pos.x - bones[parentSlot].pos.x;
-                    float bdy = bones[i].pos.y - bones[parentSlot].pos.y;
-                    float bdz = bones[i].pos.z - bones[parentSlot].pos.z;
-                    if (bdx * bdx + bdy * bdy + bdz * bdz <= (0.95f * 0.95f)) {
-                        DSFFBoneSeg &seg = dst.boneSegs[dst.boneSegCount++];
-                        seg.u1 = bones[i].u;
-                        seg.v1 = bones[i].v;
-                        seg.u2 = bones[parentSlot].u;
-                        seg.v2 = bones[parentSlot].v;
-                    }
-                }
+            chain[chainLen++] = cur;
+            if (cur == hipIndex) {
+                reachedHip = true;
                 break;
             }
-            cur = ds_ff_read_i32(
-                parentIndices + (uint64_t)cur * sizeof(int32_t), -1);
+            cur = ds_ff_read_i32(parentIndices + (uint64_t)cur * sizeof(int32_t), -1);
+        }
+        if (!reachedHip || chainLen < 2) continue;
+
+        // Reject weapon/attachment chains whose leaf is far from body
+        const JointCache *leaf = getJoint(chain[0]);
+        if (!leaf || !leaf->valid) continue;
+        float ldx = leaf->pos.x - centerRef.x;
+        float ldy = leaf->pos.y - centerRef.y;
+        float ldz = leaf->pos.z - centerRef.z;
+        if (ldx * ldx + ldy * ldy + ldz * ldz > (1.35f * 1.35f)) continue;
+
+        // Connect consecutive non-degenerate joints along the chain
+        int32_t prevKept = chain[0];
+        const JointCache *prevJoint = leaf;
+        for (int c = 1; c < chainLen; c++) {
+            int32_t nextIdx = chain[c];
+            const JointCache *nextJoint = getJoint(nextIdx);
+            if (!nextJoint || !nextJoint->valid) continue;
+            // Collapse micro twist/helper joints (< 3cm) unless it's hipIndex
+            float ddx = nextJoint->pos.x - prevJoint->pos.x;
+            float ddy = nextJoint->pos.y - prevJoint->pos.y;
+            float ddz = nextJoint->pos.z - prevJoint->pos.z;
+            if (nextIdx != hipIndex && (ddx * ddx + ddy * ddy + ddz * ddz) < (0.03f * 0.03f)) {
+                continue;
+            }
+            addEdge(prevKept, nextIdx);
+            prevKept = nextIdx;
+            prevJoint = nextJoint;
         }
     }
+    (void)rootPos;
 }
 
 #pragma mark - Free Fire Main Tick
@@ -1489,11 +1537,11 @@ static void ds_ff_tick(void) {
 
         // Keep box vertically aligned over rootPos (feet) with clamped head height
         // so running/leaning animations never cause box size or X-position jitter.
-        float topYWorld = rootPos.y + 1.82f;
+        float topYWorld = rootPos.y + 1.85f;
         if (hasHeadPos) {
             float dy = exactHead.y - rootPos.y;
             if (dy > 0.65f && dy < 2.15f) {
-                topYWorld = rootPos.y + fminf(fmaxf(dy + 0.20f, 0.95f), 2.00f);
+                topYWorld = rootPos.y + fminf(fmaxf(dy + 0.28f, 1.00f), 2.05f);
             }
         }
         DSFFVec3 boxTopPos = { rootPos.x, topYWorld, rootPos.z };
