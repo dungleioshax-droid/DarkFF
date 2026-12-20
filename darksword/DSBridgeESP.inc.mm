@@ -731,7 +731,8 @@ static NSString * const kDSFFEspNameDistKey = @"ff_esp_name_dist";
 static NSString * const kDSFFEspShowBotsKey = @"ff_esp_show_bots";
 static NSString * const kDSFFEspSkeletonKey = @"ff_esp_skeleton";
 static NSString * const kDSFFEspWeaponKey = @"ff_esp_weapon";
-static NSString * const kDSFFAimEnabledKey = @"ff_aim_enabled";
+// v2: ignore the persisted ON from the wedging build; aim starts OFF.
+static NSString * const kDSFFAimEnabledKey = @"ff_aim_enabled_v2";
 static NSString * const kDSFFAimIgnoreKnockedKey = @"ff_aim_ignore_knocked";
 static NSString * const kDSFFAimIgnoreBotsKey = @"ff_aim_ignore_bots";
 static NSString * const kDSFFAimHeadKey = @"ff_aim_head";

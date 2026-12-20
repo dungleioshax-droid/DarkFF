@@ -1550,7 +1550,9 @@ static void ds_finish_enable(void) {
     if (menuContextId) {
         ds_hosted_menu_register(menuContextId);
     }
-    if (g_hostedRemoteController && g_hostedMenuRemoteController) {
+    ds_ff_aim_load_defaults_once();
+    if (g_hostedRemoteController && g_hostedMenuRemoteController &&
+        !ds_ff_aim_enabled()) {
         RemoteCall *process = g_springBoard;
         g_springBoard = nil;
         @try {
@@ -1560,6 +1562,10 @@ static void ds_finish_enable(void) {
         // Nothing remote left to update; the 4 Hz rate timer only exists for
         // channel-driven presentation work.
         ds_stop_rate_timer();
+    } else if (g_hostedRemoteController && g_hostedMenuRemoteController) {
+        // Aim Touch needs the channel: keep it alive (bridge-owned, all aim
+        // calls serialized on ds_bridge_queue). Never spawn a second one.
+        ds_start_rate_timer();
     } else {
         // A registration failed: keep the channel so the overlay/menu retry
         // loop can try again, and keep the rate timer as before.
