@@ -110,6 +110,7 @@ static bool g_dsffCameraMatrixIsPair = false;
 static bool g_dsffCameraMatrixTransposed = false;
 static bool g_dsffCameraMatrixVerifiedWithLocal = false;
 static bool g_dsffCameraMatrixDetected = false;
+static int g_dsffCameraMissCount = 0;
 static uint64_t g_dsffMatchEpoch = 1;
 static uint64_t g_dsffLastMatchPtr = 0;
 
@@ -467,7 +468,10 @@ static bool ds_ff_ensure_attached(void) {
 
 #pragma mark - Unity Transform world position
 
-static bool ds_ff_read_transform_pos(uint64_t managedTransform, DSFFVec3 *outPos) {
+static bool ds_ff_read_transform_pos_ex(uint64_t managedTransform,
+                                        DSFFVec3 *outPos,
+                                        uint64_t *outHierarchy,
+                                        int32_t *outIndex) {
     if (!outPos || !ds_ff_valid(managedTransform)) return false;
 
     uint64_t nativeTransform = ds_ff_read_ptr(managedTransform + kDSFFUnityObjectCachedPtrOffset);
@@ -484,6 +488,8 @@ static bool ds_ff_read_transform_pos(uint64_t managedTransform, DSFFVec3 *outPos
     if (!ds_ff_valid(access.hierarchy) || access.index < 0 || access.index > 100000) {
         return false;
     }
+    if (outHierarchy) *outHierarchy = access.hierarchy;
+    if (outIndex) *outIndex = access.index;
 
     uint64_t localTransforms = ds_ff_read_ptr(
         access.hierarchy + kDSFFTransformHierarchyLocalTransformsOffset);
@@ -536,6 +542,10 @@ static bool ds_ff_read_transform_pos(uint64_t managedTransform, DSFFVec3 *outPos
     outPos->y = ry;
     outPos->z = rz;
     return true;
+}
+
+static bool ds_ff_read_transform_pos(uint64_t managedTransform, DSFFVec3 *outPos) {
+    return ds_ff_read_transform_pos_ex(managedTransform, outPos, NULL, NULL);
 }
 
 static bool ds_ff_read_transform_node_pos(uint64_t transformNode, DSFFVec3 *outPos) {
@@ -633,15 +643,24 @@ static bool ds_ff_read_camera_vp(uint64_t nativeCamera,
                 memcpy(outVP, raw, sizeof(raw));
             }
             if (ds_ff_vp_matrix_structural_ok(outVP)) {
+                g_dsffCameraMissCount = 0;
                 return true;
             }
         }
+        // Debounce transient mid-frame writes / ADS switches so the camera offset
+        // never jumps to a different matrix (e.g. previous-frame or shadow matrix).
+        if (++g_dsffCameraMissCount < 5) {
+            return false;
+        }
+        g_dsffCameraMissCount = 0;
         g_dsffCameraMatrixDetected = false;
         g_dsffCameraMatrixVerifiedWithLocal = false;
     }
 
     // Scan nativeCamera + 0x80 .. + 0x400 in a single read (896 bytes) to locate
-    // the exact WorldToClip (ViewProjection) matrix across Unity 2020-2023 builds.
+    // the exact live WorldToClip (ViewProjection) matrix.
+    // Prefer the EARLIEST valid offset in Camera (m_WorldToClipMatrix precedes
+    // m_PreviousViewProjectionMatrix, avoiding 1-frame lag behind running enemies).
     static const uint64_t kScanBase = 0x80ULL;
     static const size_t kScanSize = 0x380;
     uint8_t buf[kScanSize] = {};
@@ -655,7 +674,6 @@ static bool ds_ff_read_camera_vp(uint64_t nativeCamera,
     }
 
     bool found = false;
-    float bestScore = 1e9f;
     uint64_t bestOffset = 0;
     bool bestTransposed = false;
     float bestVP[16] = {};
@@ -675,24 +693,22 @@ static bool ds_ff_read_camera_vp(uint64_t nativeCamera,
                 float u = 0.0f, v = 0.0f, w = 0.0f;
                 if (!ds_ff_project_world_to_screen(m, probePos, &u, &v, &w)) continue;
                 if (w < 0.25f || w > 45.0f) continue;
-                if (u < -0.10f || u > 1.10f || v < -0.10f || v > 1.10f) continue;
-                float du = u - 0.5f;
-                float dv = v - 0.55f;
-                float score = du * du + dv * dv + (t ? 0.02f : 0.0f);
-                if (!found || score < bestScore) {
-                    found = true;
-                    bestScore = score;
-                    bestOffset = kScanBase + off;
-                    bestTransposed = (t != 0);
-                    memcpy(bestVP, m, sizeof(m));
-                }
-            } else if (!found && t == 0) {
+                if (u < 0.05f || u > 0.95f || v < 0.05f || v > 0.95f) continue;
+                // First valid live WorldToClip matrix wins (earliest offset).
+                found = true;
+                bestOffset = kScanBase + off;
+                bestTransposed = (t != 0);
+                memcpy(bestVP, m, sizeof(m));
+                break;
+            } else if (t == 0) {
                 found = true;
                 bestOffset = kScanBase + off;
                 bestTransposed = false;
                 memcpy(bestVP, m, sizeof(m));
+                break;
             }
         }
+        if (found) break;
     }
 
     if (found) {
@@ -702,6 +718,7 @@ static bool ds_ff_read_camera_vp(uint64_t nativeCamera,
         g_dsffCameraMatrixTransposed = bestTransposed;
         g_dsffCameraMatrixVerifiedWithLocal = (refLocalPos != NULL);
         g_dsffCameraMatrixDetected = true;
+        g_dsffCameraMissCount = 0;
         memcpy(outVP, bestVP, sizeof(bestVP));
         return true;
     }
@@ -948,90 +965,130 @@ static bool ds_ff_is_in_ptr_list(uint64_t ptr, const uint64_t *list, int count) 
     return false;
 }
 
-// Map Free Fire bone_* name (from DUMPFF/stringliteral.json) to DSFFBoneIdx (0..15)
-static int ds_ff_bone_index_from_name(const char *name) {
-    if (!name || name[0] == '\0') return -1;
-    if (strcmp(name, "bone_Head") == 0) return 0;
-    if (strcmp(name, "bone_Neck") == 0) return 1;
-    if (strcmp(name, "bone_Spine1") == 0 || strcmp(name, "bone_Spine01") == 0 ||
-        strcmp(name, "bone_Spine") == 0) return 2;
-    if (strcmp(name, "bone_Hips") == 0 || strcmp(name, "bone_Pelvis") == 0) return 3;
-    if (strcmp(name, "bone_LeftArm") == 0 || strcmp(name, "bone_LeftClav") == 0) return 4;
-    if (strcmp(name, "bone_LeftForeArm") == 0) return 5;
-    if (strcmp(name, "bone_LeftHand") == 0) return 6;
-    if (strcmp(name, "bone_RightArm") == 0 || strcmp(name, "bone_RightClav") == 0) return 7;
-    if (strcmp(name, "bone_RightForeArm") == 0) return 8;
-    if (strcmp(name, "bone_RightHand") == 0) return 9;
-    if (strcmp(name, "bone_LeftLegUpper") == 0) return 10;
-    if (strcmp(name, "bone_LeftLeg") == 0) return 11;
-    if (strcmp(name, "bone_LeftAnkle") == 0 || strcmp(name, "bone_LeftToe") == 0) return 12;
-    if (strcmp(name, "bone_RightLegUpper") == 0) return 13;
-    if (strcmp(name, "bone_RightLeg") == 0) return 14;
-    if (strcmp(name, "bone_RightAnkle") == 0 || strcmp(name, "bone_RightToe") == 0) return 15;
-    return -1;
-}
-
-// Read skeleton bone positions from Entity.m_cachedTransformNodeDic (player + 0x48)
+// Read skeleton bone segments directly from Player's cached bone ITransformNodes
+// (0x718..0x7B0 + 0xA80..0xAB0) and connect them using Unity's native
+// TransformHierarchy.parentIndices tree — exact anatomical connections with
+// zero dependency on obfuscated field names or m_cachedTransformNodeDic.
 static void ds_ff_read_player_skeleton(uint64_t player,
                                        const float vp[16],
-                                       bool hasHead, const DSFFVec3 &headWorld,
-                                       bool hasHip, const DSFFVec3 &hipWorld,
+                                       const DSFFVec3 &rootPos,
                                        DSFFProjectedPlayer &dst) {
-    dst.boneValidMask = 0;
+    dst.boneSegCount = 0;
 
-    uint64_t boneNodes[kDSFFBoneCount] = {};
-    uint64_t dicPtr = ds_ff_read_ptr(player + kDSFFEntityCachedTransformNodeDicOffset);
-    if (ds_ff_valid(dicPtr)) {
-        uint64_t entriesArr = ds_ff_read_ptr(dicPtr + kDSFFDictEntriesOffset);
-        int32_t count = ds_ff_read_i32(dicPtr + kDSFFDictCountOffset, 0);
-        if (ds_ff_valid(entriesArr) && count > 0 && count <= 128) {
-            uint64_t maxLen = ds_ff_read_ptr(entriesArr + kDSFFArrayLengthOffset);
-            if (maxLen > 0 && maxLen <= 256) {
-                int limit = (int)MIN((uint64_t)count, maxLen);
-                struct {
-                    int32_t hashCode;
-                    int32_t next;
-                    uint64_t keyStr;
-                    uint64_t nodeVal;
-                } entry = {};
-                for (int i = 0; i < limit; i++) {
-                    if (!ds_ff_read(entriesArr + kDSFFArrayDataOffset + (uint64_t)i * sizeof(entry),
-                                    &entry, sizeof(entry))) {
-                        continue;
-                    }
-                    if (entry.hashCode < 0) continue;
-                    if (!ds_ff_valid(entry.keyStr) || !ds_ff_valid(entry.nodeVal)) continue;
-                    char boneName[48] = {};
-                    ds_ff_read_il2cpp_string(entry.keyStr, boneName, sizeof(boneName));
-                    int bIdx = ds_ff_bone_index_from_name(boneName);
-                    if (bIdx >= 0 && bIdx < kDSFFBoneCount && boneNodes[bIdx] == 0) {
-                        boneNodes[bIdx] = entry.nodeVal;
-                    }
-                }
+    // Player + 0x718..0x7B0: 20 pointers (index 13 at 0x780 is a direct Transform, rest are ITransformNode)
+    uint64_t primaryNodes[20] = {};
+    if (!ds_ff_read(player + kDSFFPlayerHeadNodeOffset, primaryNodes, sizeof(primaryNodes))) {
+        return;
+    }
+    // Player + 0xA80..0xAB0: 7 additional ITransformNode pointers
+    uint64_t extraNodes[7] = {};
+    ds_ff_read(player + 0xA80ULL, extraNodes, sizeof(extraNodes));
+
+    struct BoneSample {
+        int32_t tfIndex;
+        bool isHipRoot;
+        DSFFVec3 pos;
+        float u, v;
+        bool projected;
+    };
+    BoneSample bones[27] = {};
+    int boneCount = 0;
+    uint64_t rigHierarchy = 0;
+    DSFFVec3 centerRef = { rootPos.x, rootPos.y + 0.90f, rootPos.z };
+
+    auto tryAddNode = [&](uint64_t ptr, bool isDirectTransform, bool isHip) {
+        if (!ds_ff_valid(ptr) || boneCount >= 27) return;
+        uint64_t managedTf = isDirectTransform
+            ? ptr : ds_ff_read_ptr(ptr + kDSFFTransformNodeTransformOffset);
+        if (!ds_ff_valid(managedTf)) return;
+
+        DSFFVec3 pos = {};
+        uint64_t hier = 0;
+        int32_t tfIdx = -1;
+        if (!ds_ff_read_transform_pos_ex(managedTf, &pos, &hier, &tfIdx)) return;
+        if (!ds_ff_valid(hier) || tfIdx < 0) return;
+
+        if (rigHierarchy == 0) {
+            rigHierarchy = hier;
+        } else if (hier != rigHierarchy) {
+            return; // unrelated hierarchy
+        }
+
+        // Reject distant attachment nodes (weapons/parachutes/root)
+        float dx = pos.x - centerRef.x;
+        float dy = pos.y - centerRef.y;
+        float dz = pos.z - centerRef.z;
+        if (dx * dx + dy * dy + dz * dz > (1.45f * 1.45f)) return;
+
+        // Skip ground-level root node directly at feet center
+        float rdx = pos.x - rootPos.x;
+        float rdy = pos.y - rootPos.y;
+        float rdz = pos.z - rootPos.z;
+        if (!isHip && fabsf(rdy) < 0.06f && (rdx * rdx + rdz * rdz) < 0.01f) return;
+
+        // Deduplicate by TransformHierarchy index
+        for (int k = 0; k < boneCount; k++) {
+            if (bones[k].tfIndex == tfIdx) {
+                if (isHip) bones[k].isHipRoot = true;
+                return;
             }
         }
+
+        if (isHip) centerRef = pos;
+
+        BoneSample &b = bones[boneCount++];
+        b.tfIndex = tfIdx;
+        b.isHipRoot = isHip;
+        b.pos = pos;
+        b.projected = ds_ff_project_world_to_screen(vp, pos, &b.u, &b.v) &&
+                      b.u >= -0.35f && b.u <= 1.35f &&
+                      b.v >= -0.35f && b.v <= 1.35f;
+    };
+
+    for (int i = 0; i < 20; i++) {
+        tryAddNode(primaryNodes[i], i == 13, i == 1);
+    }
+    for (int i = 0; i < 7; i++) {
+        tryAddNode(extraNodes[i], false, false);
     }
 
-    for (int b = 0; b < kDSFFBoneCount; b++) {
-        DSFFVec3 pos = {};
-        bool ok = false;
-        if (boneNodes[b]) {
-            ok = ds_ff_read_transform_node_pos(boneNodes[b], &pos);
-        } else if (b == 0 && hasHead) {
-            pos = headWorld;
-            ok = true;
-        } else if (b == 3 && hasHip) {
-            pos = hipWorld;
-            ok = true;
-        }
-        if (!ok) continue;
+    if (boneCount < 2 || !ds_ff_valid(rigHierarchy)) return;
 
-        float u = 0.0f, v = 0.0f;
-        if (!ds_ff_project_world_to_screen(vp, pos, &u, &v)) continue;
-        if (u < -0.35f || u > 1.35f || v < -0.35f || v > 1.35f) continue;
-        dst.boneU[b] = u;
-        dst.boneV[b] = v;
-        dst.boneValidMask |= (uint16_t)(1u << b);
+    uint64_t parentIndices = ds_ff_read_ptr(
+        rigHierarchy + kDSFFTransformHierarchyParentIndicesOffset);
+    if (!ds_ff_valid(parentIndices)) return;
+
+    for (int i = 0; i < boneCount && dst.boneSegCount < kDSFFMaxBoneSegments; i++) {
+        if (!bones[i].projected || bones[i].isHipRoot) continue;
+        int32_t cur = ds_ff_read_i32(
+            parentIndices + (uint64_t)bones[i].tfIndex * sizeof(int32_t), -1);
+        for (int hop = 0; hop < 10 && cur >= 0 && cur < 100000; hop++) {
+            int parentSlot = -1;
+            for (int j = 0; j < boneCount; j++) {
+                if (j != i && bones[j].tfIndex == cur) {
+                    parentSlot = j;
+                    break;
+                }
+            }
+            if (parentSlot >= 0) {
+                if (bones[parentSlot].projected) {
+                    // Reject abnormally long bone segments (> 0.95m)
+                    float bdx = bones[i].pos.x - bones[parentSlot].pos.x;
+                    float bdy = bones[i].pos.y - bones[parentSlot].pos.y;
+                    float bdz = bones[i].pos.z - bones[parentSlot].pos.z;
+                    if (bdx * bdx + bdy * bdy + bdz * bdz <= (0.95f * 0.95f)) {
+                        DSFFBoneSeg &seg = dst.boneSegs[dst.boneSegCount++];
+                        seg.u1 = bones[i].u;
+                        seg.v1 = bones[i].v;
+                        seg.u2 = bones[parentSlot].u;
+                        seg.v2 = bones[parentSlot].v;
+                    }
+                }
+                break;
+            }
+            cur = ds_ff_read_i32(
+                parentIndices + (uint64_t)cur * sizeof(int32_t), -1);
+        }
     }
 }
 
@@ -1218,19 +1275,21 @@ static void ds_ff_tick(void) {
         }
         if (!hasRootPos) continue;
 
-        DSFFVec3 headPos = { rootPos.x, rootPos.y + 1.65f, rootPos.z };
+        // Keep box vertically aligned over rootPos (feet) with clamped head height
+        // so running/leaning animations never cause box size or X-position jitter.
+        float topYWorld = rootPos.y + 1.82f;
         if (hasHeadPos) {
             float dy = exactHead.y - rootPos.y;
-            if (dy > 0.25f && dy < 3.0f) {
-                headPos = exactHead;
-                headPos.y += 0.22f; // top of head margin
+            if (dy > 0.65f && dy < 2.15f) {
+                topYWorld = rootPos.y + fminf(fmaxf(dy + 0.20f, 0.95f), 2.00f);
             }
         }
+        DSFFVec3 boxTopPos = { rootPos.x, topYWorld, rootPos.z };
 
-        // Project head & feet to normalized screen coordinates
+        // Project top & feet to normalized screen coordinates
         float headU = 0.0f, headV = 0.0f;
         float footU = 0.0f, footV = 0.0f;
-        if (!ds_ff_project_world_to_screen(vp, headPos, &headU, &headV)) continue;
+        if (!ds_ff_project_world_to_screen(vp, boxTopPos, &headU, &headV)) continue;
         if (!ds_ff_project_world_to_screen(vp, rootPos, &footU, &footV)) continue;
 
         // Discard wildly off-screen projections
@@ -1257,10 +1316,10 @@ static void ds_ff_tick(void) {
         dst.knocked = knocked;
         dst.isBot = isBot;
         dst.visible = true;
-        dst.boneValidMask = 0;
+        dst.boneSegCount = 0;
 
         if (wantSkeleton) {
-            ds_ff_read_player_skeleton(player, vp, hasHeadPos, exactHead, hasHipPos, exactHip, dst);
+            ds_ff_read_player_skeleton(player, vp, rootPos, dst);
         }
 
         uint64_t namePtr = ds_ff_read_ptr(player + kDSFFPlayerNickNameOffset);
@@ -1273,10 +1332,14 @@ static void ds_ff_tick(void) {
         }
     }
 
-    ds_ff_set_status("PID:%u CAM:0x%llx%s Raw:%d Vis:%d",
+    int maxSkelSegs = 0;
+    for (int i = 0; i < nextCount; i++) {
+        if (next[i].boneSegCount > maxSkelSegs) maxSkelSegs = next[i].boneSegCount;
+    }
+    ds_ff_set_status("PID:%u CAM:0x%llx%s V:%d S:%d",
                      g_dsffPid, g_dsffCameraMatrixOffset,
                      g_dsffCameraMatrixTransposed ? "T" : "",
-                     rawCount, nextCount);
+                     nextCount, maxSkelSegs);
 
     os_unfair_lock_lock(&g_dsffSnapshotLock);
     g_dsffProjectedPlayerCount = nextCount;

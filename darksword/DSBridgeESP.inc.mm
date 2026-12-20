@@ -1484,14 +1484,6 @@ static void ds_hosted_apply_ff(void) {
         s_centerStyle.lineBreakMode = NSLineBreakByTruncatingTail;
     });
 
-    static const int kSkelEdges[][2] = {
-        { 0,  1 }, { 1,  2 }, { 2,  3 }, // Head -> Neck -> Spine -> Pelvis
-        { 1,  4 }, { 4,  5 }, { 5,  6 }, // Neck -> LShoulder -> LElbow -> LHand
-        { 1,  7 }, { 7,  8 }, { 8,  9 }, // Neck -> RShoulder -> RElbow -> RHand
-        { 3, 10 }, {10, 11 }, {11, 12 }, // Pelvis -> LThigh -> LKnee -> LFoot
-        { 3, 13 }, {13, 14 }, {14, 15 }, // Pelvis -> RThigh -> RKnee -> RFoot
-    };
-
     int visibleCount = 0;
     for (int i = 0; i < count; i++) {
         const DSFFProjectedPlayer &p = players[i];
@@ -1522,32 +1514,16 @@ static void ds_hosted_apply_ff(void) {
             if (targetPath) CGPathAddRect(targetPath, NULL, boxRect);
         }
 
-        if (drawSkeleton && p.boneValidMask != 0) {
+        if (drawSkeleton && p.boneSegCount > 0) {
             CGMutablePathRef skelPath = p.knocked ? skelKnockedPath : skelNormalPath;
             if (skelPath) {
-                uint16_t mask = p.boneValidMask;
-                auto addBoneSeg = [&](int a, int b) {
-                    if ((mask & (1u << a)) && (mask & (1u << b))) {
-                        CGFloat ax = (CGFloat)p.boneU[a] * width;
-                        CGFloat ay = (CGFloat)p.boneV[a] * height;
-                        CGFloat bx = (CGFloat)p.boneU[b] * width;
-                        CGFloat by = (CGFloat)p.boneV[b] * height;
-                        CGPathMoveToPoint(skelPath, NULL, ax, ay);
-                        CGPathAddLineToPoint(skelPath, NULL, bx, by);
-                    }
-                };
-                for (size_t e = 0; e < sizeof(kSkelEdges) / sizeof(kSkelEdges[0]); e++) {
-                    addBoneSeg(kSkelEdges[e][0], kSkelEdges[e][1]);
-                }
-                // Fallbacks when Neck (1) or Spine (2) is absent
-                if (!(mask & (1u << 1))) {
-                    int upper = (mask & (1u << 2)) ? 2 : 3;
-                    addBoneSeg(0, upper);
-                    addBoneSeg(upper, 4);
-                    addBoneSeg(upper, 7);
-                }
-                if (!(mask & (1u << 2)) && (mask & (1u << 1))) {
-                    addBoneSeg(1, 3);
+                int segs = MIN(p.boneSegCount, kDSFFMaxBoneSegments);
+                for (int s = 0; s < segs; s++) {
+                    const DSFFBoneSeg &seg = p.boneSegs[s];
+                    CGPathMoveToPoint(skelPath, NULL,
+                                      (CGFloat)seg.u1 * width, (CGFloat)seg.v1 * height);
+                    CGPathAddLineToPoint(skelPath, NULL,
+                                         (CGFloat)seg.u2 * width, (CGFloat)seg.v2 * height);
                 }
             }
         }
