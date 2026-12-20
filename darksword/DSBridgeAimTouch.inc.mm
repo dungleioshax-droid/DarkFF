@@ -106,6 +106,8 @@ static std::atomic<int32_t> g_dsAimDbgChannel(0);
 static std::atomic<int32_t> g_dsAimDbgFinger(0);
 static std::atomic<uint64_t> g_dsAimDbgTarget(0);
 static std::atomic<int32_t> g_dsAimDbgHidCount(0);
+static std::atomic<int32_t> g_dsAimDbgX(-1); // last dispatched native coord *1000
+static std::atomic<int32_t> g_dsAimDbgY(-1);
 
 static void ds_ff_aim_debug_state(char *outBuf, size_t outCap) {
     if (!outBuf || outCap == 0) return;
@@ -117,8 +119,10 @@ static void ds_ff_aim_debug_state(char *outBuf, size_t outCap) {
     if (channel > 0) snprintf(chBuf, sizeof(chBuf), "ok");
     else if (channel < 0) snprintf(chBuf, sizeof(chBuf), "f%d", -channel);
     else snprintf(chBuf, sizeof(chBuf), "idle");
-    snprintf(outBuf, outCap, "AIM CH:%s F:%d T:%d HID:%d",
-             chBuf, finger, target ? 1 : 0, hid);
+    int32_t dbgX = g_dsAimDbgX.load(std::memory_order_acquire);
+    int32_t dbgY = g_dsAimDbgY.load(std::memory_order_acquire);
+    snprintf(outBuf, outCap, "AIM CH:%s F:%d T:%d HID:%d XY:%d,%d",
+             chBuf, finger, target ? 1 : 0, hid, dbgX, dbgY);
 }
 
 static void ds_ff_aim_load_defaults_once(void) {
@@ -415,7 +419,7 @@ static void ds_aim_remote_dispatch(DSAimTouchPhase phase, double x, double y) {
     uint64_t touching;
     switch (phase) {
         case DSAimTouchPhaseBegan:
-            mask = kDSAimDigitizerEventRange | kDSAimDigitizerEventTouch;
+            mask = kDSAimDigitizerEventRange | kDSAimDigitizerEventTouch | kDSAimDigitizerEventStart;
             touching = 1;
             break;
         case DSAimTouchPhaseMoved:
@@ -526,6 +530,10 @@ static void ds_aim_dispatch_touch(DSAimTouchPhase phase, CGPoint point) {
         g_dsAimBusy.load(std::memory_order_acquire)) {
         return;
     }
+    g_dsAimDbgX.store((int32_t)lround(point.x * 1000.0),
+                      std::memory_order_release);
+    g_dsAimDbgY.store((int32_t)lround(point.y * 1000.0),
+                      std::memory_order_release);
     g_dsAimBusy.store(true, std::memory_order_release);
     dispatch_async(ds_aim_queue(), ^{
         ds_aim_remote_dispatch(phase, point.x, point.y);
@@ -533,15 +541,27 @@ static void ds_aim_dispatch_touch(DSAimTouchPhase phase, CGPoint point) {
     });
 }
 
-// Map ESP-layer points onto the HUD window's coordinate space (undo the
-// landscape rotation applied to the overlay layer).
-static CGPoint ds_ff_aim_layer_to_window(CGPoint p) {
-    CALayer *layer = g_hostedLayer;
-    if (!layer) return p;
-    CGSize size = layer.bounds.size;
-    CGPoint local = CGPointMake(p.x - size.width * 0.5, p.y - size.height * 0.5);
-    CGPoint rotated = CGPointApplyAffineTransform(local, layer.affineTransform);
-    return CGPointMake(layer.position.x + rotated.x, layer.position.y + rotated.y);
+// Convert an ESP-layer point to BackBoard digitizer coordinates:
+// normalized 0..1 in the device-native (portrait) frame, the same frame
+// hardware digitizer events arrive in. The ESP layer is landscape-swapped,
+// so undo that rotation per interface orientation:
+//   LandscapeRight: native = (v, 1-u)
+//   LandscapeLeft:  native = (1-v, u)
+// (Dispatching raw window points or raw landscape-normalized coords puts
+// the finger at a clamped corner / mirrored edge, where the game ignores
+// it — exactly the "HID counting but nothing happens" symptom.)
+static CGPoint ds_ff_aim_layer_to_native(CGPoint layerPos, CGSize bounds) {
+    if (bounds.width <= 0 || bounds.height <= 0) return CGPointZero;
+    double u = MIN(MAX(layerPos.x / bounds.width, 0.0), 1.0);
+    double v = MIN(MAX(layerPos.y / bounds.height, 0.0), 1.0);
+    UIInterfaceOrientation o = ds_active_orientation();
+    if (o == UIInterfaceOrientationLandscapeRight) {
+        return CGPointMake(v, 1.0 - u);
+    }
+    if (o == UIInterfaceOrientationLandscapeLeft) {
+        return CGPointMake(1.0 - v, u);
+    }
+    return CGPointMake(u, v);
 }
 
 #pragma mark - Aim Touch state machine (performAimUpdate equivalent)
@@ -550,7 +570,7 @@ typedef struct {
     bool fingerDown;
     uint64_t lockedPlayer;
     CGPoint fingerLayerPos;  // points, ESP layer space (state machine)
-    CGPoint fingerWindowPos; // points, window space (last dispatched)
+    CGPoint fingerNativePos; // normalized device-native (last dispatched)
     CGPoint anchorPos;       // layer space, rest position per lock
     CFAbsoluteTime lockLostAt;
 } DSAimTouchState;
@@ -570,7 +590,7 @@ static void ds_ff_aim_cancel_touch_only(void) {
     CGPoint pos = CGPointZero;
     os_unfair_lock_lock(&g_dsAimLock);
     wasDown = g_dsAimState.fingerDown;
-    pos = g_dsAimState.fingerWindowPos;
+    pos = g_dsAimState.fingerNativePos;
     g_dsAimState.fingerDown = false;
     os_unfair_lock_unlock(&g_dsAimLock);
     g_dsAimDbgFinger.store(0, std::memory_order_release);
@@ -706,9 +726,9 @@ static void ds_ff_aim_tick(const DSFFProjectedPlayer *players, int count, CGSize
         // the fire button: 80% across, mid-height. Anchor resets per lock.
         st.anchorPos = CGPointMake(width * 0.80f, height * 0.52f);
         st.fingerLayerPos = st.anchorPos;
-        st.fingerWindowPos = ds_ff_aim_layer_to_window(st.anchorPos);
+        st.fingerNativePos = ds_ff_aim_layer_to_native(st.anchorPos, bounds);
         st.fingerDown = true;
-        CGPoint down = st.fingerWindowPos;
+        CGPoint down = st.fingerNativePos;
         os_unfair_lock_unlock(&g_dsAimLock);
         g_dsAimDbgFinger.store(1, std::memory_order_release);
         ds_aim_dispatch_touch(DSAimTouchPhaseBegan, down);
@@ -741,15 +761,16 @@ static void ds_ff_aim_tick(const DSFFProjectedPlayer *players, int count, CGSize
     next.x = MIN(MAX(next.x, 8.0f), width - 8.0f);
     next.y = MIN(MAX(next.y, 8.0f), height - 8.0f);
 
-    CGPoint win = ds_ff_aim_layer_to_window(next);
-    float movedLen = hypotf((float)(win.x - st.fingerWindowPos.x),
-                            (float)(win.y - st.fingerWindowPos.y));
+    CGPoint native = ds_ff_aim_layer_to_native(next, bounds);
+    float movedLen = hypotf((float)(native.x - st.fingerNativePos.x),
+                            (float)(native.y - st.fingerNativePos.y)) *
+                     MIN(width, height);
     st.fingerLayerPos = next;
-    st.fingerWindowPos = win;
+    st.fingerNativePos = native;
     os_unfair_lock_unlock(&g_dsAimLock);
 
     if (movedLen >= 0.5f) {
-        ds_aim_dispatch_touch(DSAimTouchPhaseMoved, win);
+        ds_aim_dispatch_touch(DSAimTouchPhaseMoved, native);
     }
 }
 
