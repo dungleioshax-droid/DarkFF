@@ -214,6 +214,13 @@ static void ds_aim_reset_channel_cache(void) {
     g_dsAimSBClient = 0;
 }
 
+static BOOL ds_aim_fail(CFAbsoluteTime now) {
+    ds_aim_reset_channel_cache();
+    g_dsAimDbgChannel.store(-1, std::memory_order_release);
+    g_dsAimNextRetryAt.store(now + 5.0, std::memory_order_release);
+    return NO;
+}
+
 static BOOL ds_aim_ensure_channel(void) {
     // Runs on ds_bridge_queue() only.
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
@@ -241,10 +248,10 @@ static BOOL ds_aim_ensure_channel(void) {
     const uint64_t mapFlags = (uint64_t)(MAP_PRIVATE | MAP_ANON);
     uint64_t codePage = DSRemoteArbCallWithTimeout(5, proc, mmap,
         (uint64_t)0, (uint64_t)0x1000, rwProt, mapFlags, (uint64_t)-1, (uint64_t)0);
-    if (!codePage || codePage == UINT64_MAX) goto fail;
+    if (!codePage || codePage == UINT64_MAX) return ds_aim_fail(now);
     uint64_t dataPage = DSRemoteArbCallWithTimeout(5, proc, mmap,
         (uint64_t)0, (uint64_t)0x1000, rwProt, mapFlags, (uint64_t)-1, (uint64_t)0);
-    if (!dataPage || dataPage == UINT64_MAX) goto fail;
+    if (!dataPage || dataPage == UINT64_MAX) return ds_aim_fail(now);
 
     // Gadget: ldr d0..d9 <- [x0,#64..]; stack args <- [x0,#152/160];
     // ldr x1..x7 <- [x0,#8..56]; ldr x16,[x0,#144]; ldr x0,[x0]; br x16
@@ -263,25 +270,19 @@ static BOOL ds_aim_ensure_channel(void) {
     insns[n++] = 0xF9400000u | ((144 / 8) << 10) | 16u;              // ldr x16,[x0,#144]
     insns[n++] = 0xF9400000u;                                        // ldr x0,[x0]
     insns[n++] = 0xD61F0220u;                                        // br x16
-    if (![proc remote_write:codePage from:insns size:sizeof(insns)]) goto fail;
+    if (![proc remote_write:codePage from:insns size:sizeof(insns)]) return ds_aim_fail(now);
     uint64_t protRet = DSRemoteArbCallWithTimeout(5, proc, mprotect,
         codePage, (uint64_t)0x1000, (uint64_t)(PROT_READ | PROT_EXEC));
-    if (protRet != 0) goto fail;
+    if (protRet != 0) return ds_aim_fail(now);
     g_dsAimGadgetPage = codePage;
     g_dsAimDataPage = dataPage;
 
     uint64_t client = DSRemoteArbCallWithTimeout(5, proc,
         IOHIDEventSystemClientCreate, (uint64_t)0);
-    if (!client) goto fail;
+    if (!client) return ds_aim_fail(now);
     g_dsAimSBClient = client;
     g_dsAimDbgChannel.store(1, std::memory_order_release);
     return YES;
-
-fail:
-    ds_aim_reset_channel_cache();
-    g_dsAimDbgChannel.store(-1, std::memory_order_release);
-    g_dsAimNextRetryAt.store(now + 5.0, std::memory_order_release);
-    return NO;
 }
 
 static void ds_aim_trip_breaker(void) {
