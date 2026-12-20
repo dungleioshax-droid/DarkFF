@@ -18,8 +18,13 @@ static const char * const kDSFFTargetProcessNames[] = {
     "com.dts.freefiremax",
 };
 
-// DUMPFF/script.json: "COW.GameFacade_TypeInfo" -> Address: 195098024 (0x0BA0F5A8)
-static const uint64_t kDSFFGameFacadeTypeInfoRva = 0x0BA0F5A8ULL;
+// DUMPFF/script.json TypeInfo RVAs
+static const uint64_t kDSFFGameFacadeTypeInfoRva = 0x0BA0F5A8ULL;           // COW.GameFacade_TypeInfo
+static const uint64_t kDSFFTrainingOnlineTypeInfoRva = 0x0BA0D788ULL;       // COW.GamePlay.EIJPMNHLIFK_TypeInfo
+static const uint64_t kDSFFTrainingOfflineTypeInfoRva = 0x0BA07EB8ULL;      // COW.GamePlay.BCNDIAAEEGK_TypeInfo
+static const uint64_t kDSFFTrainingDummyTypeInfoRva = 0x0BA165D0ULL;        // COW.GamePlay.Player_TrainingHumanTarget_TypeInfo
+static const uint64_t kDSFFTrainingStandDummyTypeInfoRva = 0x0BA165D8ULL;   // COW.GamePlay.Player_TrainingHumanTarget_Stand_TypeInfo
+static const uint64_t kDSFFNetworkAIPawnTypeInfoRva = 0x0BA14CA0ULL;        // COW.GamePlay.NetworkAIPawn_TypeInfo
 // DUMPFF/il2cpp.h: Il2CppClass.static_fields offset
 static const uint64_t kDSFFIl2CppStaticFieldsOffset = 0xB8ULL;
 // COW.GameFacade static fields
@@ -39,7 +44,12 @@ static const uint64_t kDSFFMatchPlayersByByteDictOffset = 0x148ULL;
 static const uint64_t kDSFFMatchPlayersExtraDictOffset = 0x150ULL; // OKGJOOPKCKB
 static const uint64_t kDSFFMatchPlayerListOffset = 0x158ULL;       // HLHCOMMNLML
 static const uint64_t kDSFFMatchPlayerList2Offset = 0x160ULL;      // ALHEBBHGDNM
+static const uint64_t kDSFFMatchAIPawnsDictOffset = 0x168ULL;      // CNDCNGBEJBA: Dictionary<HMGPJFPFGNN, NetworkAIPawn>
 static const uint64_t kDSFFMatchTeamsByByteDictOffset = 0x180ULL; // KAEFOOJEJLP: Dictionary<byte, MatchTeam>
+// COW.GamePlay.NetworkAIPawn instance fields
+static const uint64_t kDSFFAIPawnNickNameOffset = 0xD8ULL;         // ELAEOPJOCGD
+static const uint64_t kDSFFAIPawnHeadNodeOffset = 0xE8ULL;         // BOABJPBOPBA
+static const uint64_t kDSFFAIPawnHipNodeOffset = 0xF0ULL;          // GPGBNJFKDKB
 // COW.GamePlay.MatchTeam instance fields
 static const uint64_t kDSFFMatchTeamPlayersDict1Offset = 0x88ULL; // JFNFNLGEFGD: Dictionary<HMGPJFPFGNN, Player>
 static const uint64_t kDSFFMatchTeamPlayersDict2Offset = 0x90ULL; // DLAEFFPGHCI: Dictionary<HMGPJFPFGNN, Player>
@@ -938,6 +948,20 @@ static void ds_ff_read_il2cpp_class_name(uint64_t objPtr, char *outName, size_t 
     outName[outCap - 1] = '\0';
 }
 
+static bool ds_ff_object_is_typeinfo(uint64_t objPtr, uint64_t typeInfoRva) {
+    if (!ds_ff_valid(objPtr) || !ds_ff_valid(g_dsffUnityFrameworkBase) || !typeInfoRva) return false;
+    uint64_t targetKlass = ds_ff_read_ptr(g_dsffUnityFrameworkBase + typeInfoRva);
+    if (!ds_ff_valid(targetKlass)) return false;
+    uint64_t klass = ds_ff_read_ptr(objPtr);
+    for (int depth = 0; depth < 8 && ds_ff_valid(klass); depth++) {
+        if (klass == targetKlass) return true;
+        uint64_t parent = ds_ff_read_ptr(klass + 0x58ULL); // Il2CppClass_1.parent
+        if (parent == klass) break;
+        klass = parent;
+    }
+    return false;
+}
+
 static bool ds_ff_object_inherits_class(uint64_t objPtr, const char *targetName) {
     if (!ds_ff_valid(objPtr) || !targetName || targetName[0] == '\0') return false;
     uint64_t klass = ds_ff_read_ptr(objPtr);
@@ -961,17 +985,14 @@ static int ds_ff_collect_players_from_queue(uint64_t queuePtr, uint64_t outPlaye
     if (!ds_ff_valid(queuePtr)) return 0;
     // System.Collections.Generic.Queue<T>: _array (+0x10), _head (+0x18), _tail (+0x1C), _size (+0x20)
     uint64_t arrPtr = ds_ff_read_ptr(queuePtr + 0x10ULL);
-    int32_t head = ds_ff_read_i32(queuePtr + 0x18ULL, 0);
-    int32_t size = ds_ff_read_i32(queuePtr + 0x20ULL, 0);
-    if (!ds_ff_valid(arrPtr) || size <= 0 || size > 128) return 0;
+    if (!ds_ff_valid(arrPtr)) return 0;
 
     uint64_t arrLen = ds_ff_read_ptr(arrPtr + kDSFFArrayLengthOffset);
-    if (arrLen == 0 || arrLen > 256 || head < 0 || (uint64_t)head >= arrLen) return 0;
+    if (arrLen == 0 || arrLen > 256) return 0;
 
     int found = 0;
-    for (int i = 0; i < size && found < kDSFFMaxPlayers; i++) {
-        uint64_t idx = ((uint64_t)head + (uint64_t)i) % arrLen;
-        uint64_t playerPtr = ds_ff_read_ptr(arrPtr + kDSFFArrayDataOffset + idx * sizeof(uint64_t));
+    for (uint64_t i = 0; i < arrLen && found < kDSFFMaxPlayers; i++) {
+        uint64_t playerPtr = ds_ff_read_ptr(arrPtr + kDSFFArrayDataOffset + i * sizeof(uint64_t));
         if (!ds_ff_valid(playerPtr) || (playerPtr & 0x7ULL)) continue;
         outPlayers[found++] = playerPtr;
     }
@@ -1322,9 +1343,15 @@ static void ds_ff_tick(void) {
     }
 
     // Collect Training Ground shooting-range dummies (Player_TrainingHumanTarget / _Stand)
+    // Match via exact TypeInfo pointer from DUMPFF/script.json (plus class-name fallback).
     uint64_t dummyPlayers[kDSFFMaxPlayers] = {};
     int dummyCount = 0;
-    if (ds_ff_object_inherits_class(matchGame, "EIJPMNHLIFK")) {
+    bool isOnlineTraining = ds_ff_object_is_typeinfo(matchGame, kDSFFTrainingOnlineTypeInfoRva) ||
+                            ds_ff_object_inherits_class(matchGame, "EIJPMNHLIFK");
+    bool isOfflineTraining = !isOnlineTraining &&
+                             (ds_ff_object_is_typeinfo(matchGame, kDSFFTrainingOfflineTypeInfoRva) ||
+                              ds_ff_object_inherits_class(matchGame, "BCNDIAAEEGK"));
+    if (isOnlineTraining) {
         uint64_t tmp[kDSFFMaxPlayers] = {};
         int n = ds_ff_collect_players_from_list(
             ds_ff_read_ptr(matchGame + kDSFFTrainingOnlineStandListOffset), tmp);
@@ -1335,7 +1362,7 @@ static void ds_ff_tick(void) {
         n = ds_ff_collect_players_from_queue(
             ds_ff_read_ptr(matchGame + kDSFFTrainingOnlineQueue2Offset), tmp);
         ds_ff_merge_unique_players(dummyPlayers, &dummyCount, tmp, n);
-    } else if (ds_ff_object_inherits_class(matchGame, "BCNDIAAEEGK")) {
+    } else if (isOfflineTraining) {
         uint64_t tmp[kDSFFMaxPlayers] = {};
         int n = ds_ff_collect_players_from_list(
             ds_ff_read_ptr(matchGame + kDSFFTrainingOfflineStandListOffset), tmp);
@@ -1349,6 +1376,11 @@ static void ds_ff_tick(void) {
     }
     ds_ff_merge_unique_players(rawPlayers, &rawCount, dummyPlayers, dummyCount);
 
+    // Also collect NetworkAIPawn instances from Match.CNDCNGBEJBA (match + 0x168)
+    uint64_t aiPawns[kDSFFMaxPlayers] = {};
+    int aiPawnCount = ds_ff_collect_players_from_id_dict(
+        ds_ff_read_ptr(match + kDSFFMatchAIPawnsDictOffset), aiPawns);
+
     bool showBots = ds_ff_esp_show_bots_enabled();
     bool wantSkeleton = ds_ff_esp_skeleton_enabled();
     DSFFProjectedPlayer next[kDSFFMaxPlayers] = {};
@@ -1361,7 +1393,8 @@ static void ds_ff_tick(void) {
 
         bool isTrainingDummy =
             ((dummyCount > 0) && ds_ff_is_in_ptr_list(player, dummyPlayers, dummyCount)) ||
-            ds_ff_object_inherits_class(player, "Player_TrainingHumanTarget");
+            ds_ff_object_is_typeinfo(player, kDSFFTrainingDummyTypeInfoRva) ||
+            ds_ff_object_is_typeinfo(player, kDSFFTrainingStandDummyTypeInfoRva);
 
         // Skip recycled entities
         if (ds_ff_read_u8(player + kDSFFEntityRecycleOffset, 0) != 0) continue;
@@ -1512,13 +1545,81 @@ static void ds_ff_tick(void) {
         }
     }
 
+    // Project NetworkAIPawn entities (e.g. Training/PVE bots in Match.CNDCNGBEJBA)
+    for (int i = 0; i < aiPawnCount; i++) {
+        uint64_t pawn = aiPawns[i];
+        if (!ds_ff_valid(pawn)) continue;
+        if (ds_ff_read_u8(pawn + kDSFFEntityRecycleOffset, 0) != 0) continue;
+
+        uint64_t rootTf = ds_ff_read_ptr(pawn + kDSFFEntityCachedTransformOffset);
+        DSFFVec3 rootPos = {};
+        bool hasRootPos = ds_ff_read_transform_pos(rootTf, &rootPos);
+        uint64_t headNode = ds_ff_read_ptr(pawn + kDSFFAIPawnHeadNodeOffset);
+        DSFFVec3 exactHead = {};
+        bool hasHeadPos = ds_ff_read_transform_node_pos(headNode, &exactHead);
+        if (!hasRootPos) {
+            if (hasHeadPos) {
+                rootPos = { exactHead.x, exactHead.y - 1.65f, exactHead.z };
+                hasRootPos = true;
+            }
+        }
+        if (!hasRootPos) continue;
+
+        totalLiveEnemies++;
+        if (nextCount >= kDSFFMaxPlayers) continue;
+
+        float topYWorld = rootPos.y + 1.82f;
+        if (hasHeadPos) {
+            float dy = exactHead.y - rootPos.y;
+            if (dy > 0.65f && dy < 2.15f) {
+                topYWorld = rootPos.y + fminf(fmaxf(dy + 0.20f, 0.95f), 2.00f);
+            }
+        }
+        DSFFVec3 boxTopPos = { rootPos.x, topYWorld, rootPos.z };
+        float headU = 0.0f, headV = 0.0f, footU = 0.0f, footV = 0.0f;
+        if (!ds_ff_project_world_to_screen(vp, boxTopPos, &headU, &headV)) continue;
+        if (!ds_ff_project_world_to_screen(vp, rootPos, &footU, &footV)) continue;
+        if (headU < -0.25f || headU > 1.25f || headV < -0.25f || headV > 1.25f) continue;
+
+        float dist = 0.0f;
+        if (hasLocalPos) {
+            float dx = rootPos.x - localPos.x;
+            float dy = rootPos.y - localPos.y;
+            float dz = rootPos.z - localPos.z;
+            dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        }
+
+        DSFFProjectedPlayer &dst = next[nextCount++];
+        dst.playerPtr = pawn;
+        dst.headU = headU;
+        dst.headV = headV;
+        dst.footU = footU;
+        dst.footV = footV;
+        dst.distance = dist;
+        dst.hp = 200;
+        dst.maxHp = 200;
+        dst.hpValid = false;
+        dst.knocked = false;
+        dst.isBot = true;
+        dst.visible = true;
+        dst.boneSegCount = 0;
+
+        uint64_t namePtr = ds_ff_read_ptr(pawn + kDSFFAIPawnNickNameOffset);
+        ds_ff_read_il2cpp_string(namePtr, dst.name, sizeof(dst.name));
+        if (dst.name[0] == '\0') {
+            snprintf(dst.name, sizeof(dst.name), "Dummy");
+        }
+    }
+
     int maxSkelSegs = 0;
     for (int i = 0; i < nextCount; i++) {
         if (next[i].boneSegCount > maxSkelSegs) maxSkelSegs = next[i].boneSegCount;
     }
-    ds_ff_set_status("PID:%u CAM:0x%llx T:%d V:%d D:%d S:%d",
-                     g_dsffPid, g_dsffCameraMatrixOffset,
-                     totalLiveEnemies, nextCount, dummyCount, maxSkelSegs);
+    char mgName[16] = {};
+    ds_ff_read_il2cpp_class_name(matchGame, mgName, sizeof(mgName));
+    ds_ff_set_status("PID:%u %s T:%d V:%d D:%d AI:%d",
+                     g_dsffPid, mgName[0] ? mgName : "MG",
+                     totalLiveEnemies, nextCount, dummyCount, aiPawnCount);
 
     os_unfair_lock_lock(&g_dsffSnapshotLock);
     g_dsffProjectedPlayerCount = nextCount;
