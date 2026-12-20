@@ -1441,11 +1441,13 @@ static void ds_hosted_apply_ff(void) {
 
     DSFFProjectedPlayer players[kDSFFMaxPlayers] = {};
     uint64_t epoch = 0;
-    int count = ds_ff_copy_projected_players(players, &epoch);
-    if (count <= 0) {
+    int totalEnemyCount = 0;
+    int count = ds_ff_copy_projected_players(players, &epoch, &totalEnemyCount);
+    if (count <= 0 && totalEnemyCount <= 0) {
         ds_hosted_ff_hide_all();
         return;
     }
+    if (count < 0) count = 0;
     if (count > kDSFFMaxPlayers) count = kDSFFMaxPlayers;
 
     const CGFloat width = CGRectGetWidth(g_hostedLayer.bounds);
@@ -1605,8 +1607,9 @@ static void ds_hosted_apply_ff(void) {
     if (hpLowPath) CGPathRelease(hpLowPath);
 
     if (g_ffCounterLabel) {
-        if (visibleCount > 0) {
-            NSString *cntStr = [NSString stringWithFormat:@"%d", visibleCount];
+        int displayCount = MAX(totalEnemyCount, visibleCount);
+        if (displayCount > 0) {
+            NSString *cntStr = [NSString stringWithFormat:@"%d", displayCount];
             NSDictionary *cntAttrs = @{
                 NSFontAttributeName: s_counterFont,
                 NSForegroundColorAttributeName: [UIColor colorWithRed:1.0 green:0.25 blue:0.25 alpha:1.0],
@@ -1802,7 +1805,7 @@ static unsigned ds_hosted_overlay_setup_on_main(void) {
         UIColor.cyanColor.CGColor, NULL, 1.3, scale, noAnim);
 
     g_ffSkeletonLayer = ds_ff_make_shape_layer(
-        [UIColor colorWithRed:1.0 green:0.95 blue:0.35 alpha:0.95].CGColor,
+        [UIColor colorWithWhite:1.0 alpha:0.95].CGColor,
         NULL, 1.3, scale, noAnim);
     g_ffSkeletonLayer.lineCap = kCALineCapRound;
     g_ffSkeletonLayer.lineJoin = kCALineJoinRound;
