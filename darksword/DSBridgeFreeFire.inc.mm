@@ -65,26 +65,16 @@ static const uint64_t kDSFFEntityCachedTransformNodeDicOffset = 0x48ULL; // Dict
 static const uint64_t kDSFFEntityCachedTransformOffset = 0x58ULL;
 static const uint64_t kDSFFEntityPRIDataPoolOffset = 0x70ULL;
 static const uint64_t kDSFFPlayerIdStructOffset = 0x480ULL;
-static const uint64_t kDSFFPlayerMainCamTransformOffset = 0x460ULL;      // COW.GamePlay.Player.MainCameraTransform
 static const uint64_t kDSFFPlayerIdTeamIdSubOffset = 0x04ULL;
 static const uint64_t kDSFFPlayerNickNameOffset = 0x508ULL;
 static const uint64_t kDSFFPlayerOriginalNickNameOffset = 0x510ULL;
 static const uint64_t kDSFFPlayerIsClientBotOffset = 0x518ULL;
-static const uint64_t kDSFFPlayerAimRotPrimaryOffset = 0x5C8ULL;         // COW.GamePlay.Player.KPJBJIPPDEA (right after AimCount)
 static const uint64_t kDSFFPlayerActiveWeaponOffset = 0x678ULL;    // ActiveUISightingWeapon (LLKBKJNHFAO)
-static const uint64_t kDSFFPlayerAimRotBackingOffset = 0x68CULL;         // COW.GamePlay.Player.<FABFBCAOJLP>k__BackingField
 static const uint64_t kDSFFPlayerFallbackWeaponOffset = 0x1970ULL; // CEMHJOIHAHH (LLKBKJNHFAO)
-static const uint64_t kDSFFPlayerLastFireBtnDownTimeOffset = 0x19ECULL;  // COW.GamePlay.Player.LastFireBtnDownTime
-static const uint64_t kDSFFPlayerCurrentAimRotOffset = 0x1C94ULL;        // COW.GamePlay.Player.m_CurrentAimRotation
 static const uint64_t kDSFFWeaponItemIdOffset = 0x10ULL;           // DJKGFKKGLKK.HJPOPLNIOEA
 static const uint64_t kDSFFWeaponNameStrOffset = 0x18ULL;          // DJKGFKKGLKK.JANJDCFJMDH
 static const uint64_t kDSFFPlayerHeadNodeOffset = 0x718ULL;
 static const uint64_t kDSFFPlayerHipNodeOffset = 0x720ULL;
-static const uint64_t kDSFFPlayerWorkData1Offset = 0x8A0ULL;             // COW.GamePlay.Player.BDINPCKJMML (BFLJELIKOKO)
-static const uint64_t kDSFFPlayerWorkData2Offset = 0x8B0ULL;             // COW.GamePlay.Player.LNOLMFBBDED (NAEPGDMBJPC)
-static const uint64_t kDSFFWorkData1FireCmdOffset = 0x28ULL;             // BFLJELIKOKO.GNDGHNNDDIN (JDGEPLPBDMC)
-static const uint64_t kDSFFWorkData2FireCmdOffset = 0x20ULL;             // NAEPGDMBJPC.HLMELJHPDDI (JDGEPLPBDMC)
-static const uint64_t kDSFFFireCmdStateOffset = 0x10ULL;                 // JDGEPLPBDMC.OEBEEPDIKDK (0=NONE, 1=FIRING, 2=CANCEL)
 static const uint64_t kDSFFPlayerVisibleMaskObjOffset = 0xB68ULL;        // BitArrayBoolean BCPEOONICPE
 // EIJPMNHLIFK (Online Training MatchGame) & BCNDIAAEEGK (Offline Training MatchGame)
 static const uint64_t kDSFFTrainingOnlineQueue1Offset = 0x4C8ULL; // Queue<Player_TrainingHumanTarget>
@@ -102,7 +92,6 @@ static const uint32_t kDSFFPriCurHpIndex = 0;
 static const uint32_t kDSFFPriMaxHpIndex = 1;
 static const uint32_t kDSFFPriItemOnHandIndex = 4;
 static const uint32_t kDSFFPriStatusIndex = 11;
-static const uint32_t kDSFFPriFiringStatusIndex = 21;                    // ELEDMAJOCEG.EPRI_PLAYER_FIRING_STATUS
 static const uint32_t kDSFFPriFactionIdIndex = 34;
 static const uint32_t kDSFFPriTrainingZoneIndex = 37;
 static const uint32_t kDSFFPriHideIndex = 40;
@@ -151,13 +140,6 @@ static bool g_dsffCameraMatrixDetected = false;
 static int g_dsffCameraMissCount = 0;
 static uint64_t g_dsffMatchEpoch = 1;
 static uint64_t g_dsffLastMatchPtr = 0;
-static float g_dsffLastFireBtnDownTime = -1.0f;
-static CFAbsoluteTime g_dsffFirePulseUntil = 0.0;
-static bool g_dsffWasFiring = false;
-static uint64_t g_dsffLastAimTargetPtr = 0;
-static bool g_dsffBurstAimHead = false;
-static DSFFVec3 g_dsffBurstJitter = {};
-static CFAbsoluteTime g_dsffNextBoneRollAt = 0.0;
 
 // Diagnostic status (written by bridge queue, read by menu on main thread)
 static os_unfair_lock g_dsffStatusLock = OS_UNFAIR_LOCK_INIT;
@@ -199,13 +181,6 @@ static std::atomic<bool> g_dsffEspNameDist(true);
 static std::atomic<bool> g_dsffEspShowBots(true);
 static std::atomic<bool> g_dsffEspSkeleton(true);
 static std::atomic<bool> g_dsffEspWeapon(true);
-static std::atomic<bool> g_dsffAimbot(false);
-static std::atomic<int> g_dsffHeadRate(40);
-static std::atomic<bool> g_dsffSilentShowFov(true);
-static std::atomic<float> g_dsffSilentFov(85.0f);
-static std::atomic<float> g_dsffAimSpeed(0.35f);
-static std::atomic<float> g_dsffViewportW(844.0f);
-static std::atomic<float> g_dsffViewportH(390.0f);
 
 static bool ds_ff_esp_enabled(void) {
     return g_dsffEspEnabled.load(std::memory_order_acquire);
@@ -230,21 +205,6 @@ static bool ds_ff_esp_skeleton_enabled(void) {
 }
 static bool ds_ff_esp_weapon_enabled(void) {
     return g_dsffEspWeapon.load(std::memory_order_acquire);
-}
-static bool ds_ff_aimbot_enabled(void) {
-    return g_dsffAimbot.load(std::memory_order_acquire);
-}
-static int ds_ff_head_rate(void) {
-    return g_dsffHeadRate.load(std::memory_order_acquire);
-}
-static bool ds_ff_silent_show_fov_enabled(void) {
-    return g_dsffSilentShowFov.load(std::memory_order_acquire);
-}
-static float ds_ff_silent_fov(void) {
-    return g_dsffSilentFov.load(std::memory_order_acquire);
-}
-static float ds_ff_aim_speed(void) {
-    return g_dsffAimSpeed.load(std::memory_order_acquire);
 }
 
 static void ds_ff_esp_set_enabled(bool v) {
@@ -271,34 +231,6 @@ static void ds_ff_esp_set_skeleton(bool v) {
 static void ds_ff_esp_set_weapon(bool v) {
     g_dsffEspWeapon.store(v, std::memory_order_release);
 }
-static void ds_ff_aimbot_set_enabled(bool v) {
-    g_dsffAimbot.store(v, std::memory_order_release);
-}
-static void ds_ff_head_rate_set(int percent) {
-    if (percent < 0) percent = 0;
-    if (percent > 100) percent = 100;
-    g_dsffHeadRate.store(percent, std::memory_order_release);
-}
-static void ds_ff_silent_show_fov_set_enabled(bool v) {
-    g_dsffSilentShowFov.store(v, std::memory_order_release);
-}
-static void ds_ff_silent_set_fov(float radiusPt) {
-    if (!isfinite(radiusPt)) return;
-    if (radiusPt < 40.0f) radiusPt = 40.0f;
-    if (radiusPt > 280.0f) radiusPt = 280.0f;
-    g_dsffSilentFov.store(radiusPt, std::memory_order_release);
-}
-static void ds_ff_aim_speed_set(float speed) {
-    if (!isfinite(speed)) return;
-    if (speed < 0.15f) speed = 0.15f;
-    if (speed > 1.00f) speed = 1.00f;
-    g_dsffAimSpeed.store(speed, std::memory_order_release);
-}
-static void ds_ff_set_viewport_size(float width, float height) {
-    if (!isfinite(width) || !isfinite(height) || width < 100.0f || height < 100.0f) return;
-    g_dsffViewportW.store(width, std::memory_order_release);
-    g_dsffViewportH.store(height, std::memory_order_release);
-}
 
 static inline bool ds_ff_valid(uint64_t address) {
     return ds_debug_user_address(address);
@@ -307,11 +239,6 @@ static inline bool ds_ff_valid(uint64_t address) {
 static bool ds_ff_read(uint64_t address, void *buffer, size_t size) {
     if (!g_dsffVmMap || !ds_ff_valid(address) || !buffer || size == 0) return false;
     return ds_debug_read_bytes(g_dsffVmMap, address, buffer, size) ? true : false;
-}
-
-static bool ds_ff_write(uint64_t address, const void *buffer, size_t size) {
-    if (!g_dsffVmMap || !ds_ff_valid(address) || !buffer || size == 0) return false;
-    return ds_debug_write_bytes(g_dsffVmMap, address, buffer, size) ? true : false;
 }
 
 static uint64_t ds_ff_read_ptr(uint64_t address) {
@@ -374,12 +301,6 @@ static void ds_ff_detach(bool targetAlive) {
     g_dsffCameraMatrixDetected = false;
     g_dsffCameraMatrixVerifiedWithLocal = false;
     g_dsffLastMatchPtr = 0;
-    g_dsffLastFireBtnDownTime = -1.0f;
-    g_dsffFirePulseUntil = 0.0;
-    g_dsffWasFiring = false;
-    g_dsffLastAimTargetPtr = 0;
-    g_dsffBurstAimHead = false;
-    g_dsffBurstJitter = {};
     ds_ff_set_status("Waiting for Free Fire...");
 }
 
@@ -1669,243 +1590,10 @@ static void ds_ff_read_player_weapon(uint64_t player, uint64_t priPool,
     }
 }
 
-#pragma mark - Free Fire Aimbot (Fire-Lock)
-
-static inline bool ds_ff_vec3_finite(const DSFFVec3 &v) {
-    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
-}
-
-static bool ds_ff_quat_is_unit(const DSFFVec4 &q) {
-    if (!isfinite(q.x) || !isfinite(q.y) || !isfinite(q.z) || !isfinite(q.w)) return false;
-    float magSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-    return magSq > 0.90f && magSq < 1.10f;
-}
-
-// Unity left-handed Y-up Quaternion.LookRotation(forward, up={0,1,0})
-static bool ds_ff_look_rotation(const DSFFVec3 &dir, DSFFVec4 *outQuat) {
-    if (!outQuat || !ds_ff_vec3_finite(dir)) return false;
-    float len = sqrtf(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
-    if (!isfinite(len) || len < 1e-4f) return false;
-    float fx = dir.x / len, fy = dir.y / len, fz = dir.z / len;
-
-    // right = normalize(cross((0, 1, 0), forward)) = normalize((fz, 0, -fx))
-    float rx = fz, ry = 0.0f, rz = -fx;
-    float rLen = sqrtf(rx * rx + rz * rz);
-    if (rLen < 1e-4f) {
-        rx = 1.0f; ry = 0.0f; rz = 0.0f;
-    } else {
-        rx /= rLen; rz /= rLen;
-    }
-
-    // orthoUp = cross(forward, right)
-    float ux = fy * rz - fz * ry;
-    float uy = fz * rx - fx * rz;
-    float uz = fx * ry - fy * rx;
-
-    float m00 = rx, m01 = ux, m02 = fx;
-    float m10 = ry, m11 = uy, m12 = fy;
-    float m20 = rz, m21 = uz, m22 = fz;
-
-    DSFFVec4 q = {};
-    float trace = m00 + m11 + m22;
-    if (trace > 0.0f) {
-        float s = sqrtf(trace + 1.0f) * 2.0f;
-        q.w = 0.25f * s;
-        q.x = (m21 - m12) / s;
-        q.y = (m02 - m20) / s;
-        q.z = (m10 - m01) / s;
-    } else if (m00 > m11 && m00 > m22) {
-        float s = sqrtf(1.0f + m00 - m11 - m22) * 2.0f;
-        q.w = (m21 - m12) / s;
-        q.x = 0.25f * s;
-        q.y = (m01 + m10) / s;
-        q.z = (m02 + m20) / s;
-    } else if (m11 > m22) {
-        float s = sqrtf(1.0f + m11 - m00 - m22) * 2.0f;
-        q.w = (m02 - m20) / s;
-        q.x = (m01 + m10) / s;
-        q.y = 0.25f * s;
-        q.z = (m12 + m21) / s;
-    } else {
-        float s = sqrtf(1.0f + m22 - m00 - m11) * 2.0f;
-        q.w = (m10 - m01) / s;
-        q.x = (m02 + m20) / s;
-        q.y = (m12 + m21) / s;
-        q.z = 0.25f * s;
-    }
-    if (!ds_ff_quat_is_unit(q)) return false;
-    *outQuat = q;
-    return true;
-}
-
-static uint64_t ds_ff_read_fire_cmd(uint64_t localPlayer) {
-    if (!ds_ff_valid(localPlayer)) return 0;
-    uint64_t work1 = ds_ff_read_ptr(localPlayer + kDSFFPlayerWorkData1Offset);
-    if (ds_ff_valid(work1)) {
-        uint64_t cmd = ds_ff_read_ptr(work1 + kDSFFWorkData1FireCmdOffset);
-        if (ds_ff_valid(cmd)) return cmd;
-    }
-    uint64_t work2 = ds_ff_read_ptr(localPlayer + kDSFFPlayerWorkData2Offset);
-    if (ds_ff_valid(work2)) {
-        uint64_t cmd = ds_ff_read_ptr(work2 + kDSFFWorkData2FireCmdOffset);
-        if (ds_ff_valid(cmd)) return cmd;
-    }
-    return 0;
-}
-
-static bool ds_ff_is_local_firing(uint64_t localPlayer, uint64_t localPri) {
-    if (!ds_ff_valid(localPlayer)) return false;
-    bool firing = false;
-    uint64_t fireCmd = ds_ff_read_fire_cmd(localPlayer);
-    if (ds_ff_valid(fireCmd)) {
-        int32_t state = ds_ff_read_i32(fireCmd + kDSFFFireCmdStateOffset, 0);
-        if (state == 1) firing = true; // JDGEPLPBDMC.IHLJOKDAFNO.FIRING
-    }
-    if (ds_ff_valid(localPri)) {
-        int32_t fStatus = 0;
-        if (ds_ff_read_pri_i32(localPri, kDSFFPriFiringStatusIndex, &fStatus) && fStatus != 0) {
-            firing = true;
-        }
-    }
-    float btnTime = 0.0f;
-    if (ds_ff_read(localPlayer + kDSFFPlayerLastFireBtnDownTimeOffset, &btnTime, sizeof(btnTime)) &&
-        isfinite(btnTime) && btnTime > 0.0f) {
-        if (g_dsffLastFireBtnDownTime > 0.0f && fabsf(btnTime - g_dsffLastFireBtnDownTime) > 1e-4f) {
-            g_dsffFirePulseUntil = CFAbsoluteTimeGetCurrent() + 0.14;
-        }
-        g_dsffLastFireBtnDownTime = btnTime;
-    }
-    if (CFAbsoluteTimeGetCurrent() < g_dsffFirePulseUntil) {
-        firing = true;
-    }
-    return firing;
-}
-
-static float ds_ff_rand_signed_cm(float maxMeters) {
-    uint32_t r = arc4random_uniform(2001); // 0..2000 -> -1.0..+1.0
-    return (((float)r / 1000.0f) - 1.0f) * maxMeters;
-}
-
-static bool ds_ff_resolve_burst_bone(uint64_t targetPtr, bool isFiring) {
-    int rate = ds_ff_head_rate();
-    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    bool needRoll = (isFiring && !g_dsffWasFiring) ||
-                    (targetPtr != g_dsffLastAimTargetPtr) ||
-                    (isFiring && now >= g_dsffNextBoneRollAt);
-    if (needRoll) {
-        if (rate <= 0) g_dsffBurstAimHead = false;
-        else if (rate >= 100) g_dsffBurstAimHead = true;
-        else g_dsffBurstAimHead = ((int)arc4random_uniform(100) < rate);
-        g_dsffBurstJitter = {
-            ds_ff_rand_signed_cm(0.025f),
-            ds_ff_rand_signed_cm(0.020f),
-            ds_ff_rand_signed_cm(0.025f),
-        };
-        g_dsffNextBoneRollAt = now + 0.35;
-    }
-    g_dsffWasFiring = isFiring;
-    g_dsffLastAimTargetPtr = targetPtr;
-    return g_dsffBurstAimHead;
-}
-
-static DSFFVec4 ds_ff_quat_slerp(const DSFFVec4 &a, const DSFFVec4 &bIn, float t) {
-    DSFFVec4 b = bIn;
-    float dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
-    if (dot < 0.0f) {
-        dot = -dot;
-        b.x = -b.x; b.y = -b.y; b.z = -b.z; b.w = -b.w;
-    }
-    if (dot > 0.9995f) {
-        DSFFVec4 r = {
-            a.x + t * (b.x - a.x),
-            a.y + t * (b.y - a.y),
-            a.z + t * (b.z - a.z),
-            a.w + t * (b.w - a.w),
-        };
-        float len = sqrtf(r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w);
-        if (len > 1e-5f) { r.x /= len; r.y /= len; r.z /= len; r.w /= len; }
-        return r;
-    }
-    if (dot > 1.0f) dot = 1.0f;
-    float theta0 = acosf(dot);
-    float theta = theta0 * t;
-    float sinTheta = sinf(theta);
-    float sinTheta0 = sinf(theta0);
-    float s0 = cosf(theta) - dot * sinTheta / sinTheta0;
-    float s1 = sinTheta / sinTheta0;
-    return {
-        s0 * a.x + s1 * b.x,
-        s0 * a.y + s1 * b.y,
-        s0 * a.z + s1 * b.z,
-        s0 * a.w + s1 * b.w,
-    };
-}
-
-// Humanized Smooth SLERP Aimbot (fire-lock):
-// - Smoothly interpolates toward target bone (Head/Body per Head Rate %) with
-//   angular speed cap (Aim Speed) and subtle per-burst jitter.
-// - Rejects > 45 deg jumps to avoid unnatural camera snaps.
-static bool ds_ff_apply_aimbot(uint64_t localPlayer,
-                               const DSFFVec3 &camOrigin,
-                               const DSFFVec3 &localOrigin,
-                               const DSFFVec3 &targetPos,
-                               bool isFiring) {
-    if (!isFiring || !ds_ff_valid(localPlayer) || !ds_ff_vec3_finite(targetPos)) return false;
-    DSFFVec3 aimOrigin = ds_ff_vec3_finite(camOrigin) ? camOrigin : localOrigin;
-    DSFFVec3 jittered = {
-        targetPos.x + g_dsffBurstJitter.x,
-        targetPos.y + g_dsffBurstJitter.y,
-        targetPos.z + g_dsffBurstJitter.z,
-    };
-    DSFFVec3 dir = {
-        jittered.x - aimOrigin.x,
-        jittered.y - aimOrigin.y,
-        jittered.z - aimOrigin.z
-    };
-    DSFFVec4 targetQuat = {};
-    if (!ds_ff_look_rotation(dir, &targetQuat)) return false;
-
-    float speed = ds_ff_aim_speed();
-    float maxStepRad = (2.5f + 9.5f * speed) * ((float)M_PI / 180.0f);
-    float baseAlpha = fminf(fmaxf(speed * 0.38f, 0.05f), 0.55f);
-
-    bool wrote = false;
-    const uint64_t quatOffsets[3] = {
-        kDSFFPlayerAimRotPrimaryOffset,
-        kDSFFPlayerAimRotBackingOffset,
-        kDSFFPlayerCurrentAimRotOffset,
-    };
-    for (int i = 0; i < 3; i++) {
-        DSFFVec4 curQ = {};
-        if (ds_ff_read(localPlayer + quatOffsets[i], &curQ, sizeof(curQ)) &&
-            ds_ff_quat_is_unit(curQ)) {
-            float dot = fabsf(curQ.x * targetQuat.x + curQ.y * targetQuat.y +
-                              curQ.z * targetQuat.z + curQ.w * targetQuat.w);
-            if (dot > 1.0f) dot = 1.0f;
-            float angleRad = 2.0f * acosf(dot);
-            if (angleRad > 0.7854f) continue; // reject > 45 deg snap
-            float t = baseAlpha;
-            if (angleRad > 1e-4f) {
-                float cappedT = maxStepRad / angleRad;
-                if (cappedT < t) t = cappedT;
-            }
-            if (t > 1.0f) t = 1.0f;
-            DSFFVec4 stepQ = ds_ff_quat_slerp(curQ, targetQuat, t);
-            if (ds_ff_quat_is_unit(stepQ) &&
-                ds_ff_write(localPlayer + quatOffsets[i], &stepQ, sizeof(stepQ))) {
-                wrote = true;
-            }
-        }
-    }
-    return wrote;
-}
-
 #pragma mark - Free Fire Main Tick
 
 static void ds_ff_tick(void) {
-    bool wantEsp = ds_ff_esp_enabled();
-    bool wantAimbot = ds_ff_aimbot_enabled();
-    if (!wantEsp && !wantAimbot) {
+    if (!ds_ff_esp_enabled()) {
         if (g_dsffHasSource.load(std::memory_order_acquire)) {
             ds_ff_clear_published();
         }
@@ -2070,26 +1758,8 @@ static void ds_ff_tick(void) {
         ds_ff_read_ptr(match + kDSFFMatchAIPawnsDictOffset), aiPawns);
 
     bool showBots = ds_ff_esp_show_bots_enabled();
-    bool wantSkeleton = wantEsp && ds_ff_esp_skeleton_enabled();
-    bool wantWeapon = wantEsp && ds_ff_esp_weapon_enabled();
-    float silentFovPt = ds_ff_silent_fov();
-    float viewW = g_dsffViewportW.load(std::memory_order_acquire);
-    float viewH = g_dsffViewportH.load(std::memory_order_acquire);
-    uint64_t bestSilentEntity = 0;
-    DSFFVec3 bestSilentHead = {};
-    DSFFVec3 bestSilentBody = {};
-    float bestSilentDistPt = silentFovPt;
-    DSFFVec3 localOrigin = hasLocalPos
-        ? DSFFVec3{ localPos.x, localPos.y + 1.55f, localPos.z }
-        : DSFFVec3{ 0.0f, 0.0f, 0.0f };
-    if (ds_ff_valid(localPlayer)) {
-        uint64_t localHeadNode = ds_ff_read_ptr(localPlayer + kDSFFPlayerHeadNodeOffset);
-        DSFFVec3 localHead = {};
-        if (ds_ff_read_transform_node_pos(localHeadNode, &localHead) &&
-            ds_ff_vec3_finite(localHead)) {
-            localOrigin = localHead;
-        }
-    }
+    bool wantSkeleton = ds_ff_esp_skeleton_enabled();
+    bool wantWeapon = ds_ff_esp_weapon_enabled();
     DSFFProjectedPlayer next[kDSFFMaxPlayers] = {};
     int nextCount = 0;
     int totalLiveEnemies = 0;
@@ -2224,36 +1894,6 @@ static void ds_ff_tick(void) {
         // Discard wildly off-screen projections
         if (headU < -0.25f || headU > 1.25f || headV < -0.25f || headV > 1.25f) continue;
 
-        if (wantAimbot && !knocked) {
-            DSFFVec3 aimHead = hasHeadPos
-                ? DSFFVec3{ exactHead.x, exactHead.y + 0.08f, exactHead.z }
-                : DSFFVec3{ rootPos.x, rootPos.y + 1.56f, rootPos.z };
-            DSFFVec3 aimBody = {};
-            if (ds_ff_valid(namedBones.nodePtr[DSFFBoneSpine1]) &&
-                ds_ff_read_transform_node_pos(namedBones.nodePtr[DSFFBoneSpine1], &aimBody)) {
-                // upper chest
-            } else if (ds_ff_valid(namedBones.nodePtr[DSFFBoneSpine]) &&
-                       ds_ff_read_transform_node_pos(namedBones.nodePtr[DSFFBoneSpine], &aimBody)) {
-                // mid chest
-            } else if (hasHeadPos) {
-                aimBody = DSFFVec3{ exactHead.x, exactHead.y - 0.30f, exactHead.z };
-            } else {
-                aimBody = DSFFVec3{ rootPos.x, rootPos.y + 1.22f, rootPos.z };
-            }
-            float aimU = 0.0f, aimV = 0.0f;
-            if (ds_ff_project_world_to_screen(vp, aimHead, &aimU, &aimV)) {
-                float sx = (aimU - 0.5f) * viewW;
-                float sy = (aimV - 0.5f) * viewH;
-                float fovDistPt = sqrtf(sx * sx + sy * sy);
-                if (fovDistPt <= bestSilentDistPt) {
-                    bestSilentDistPt = fovDistPt;
-                    bestSilentEntity = player;
-                    bestSilentHead = aimHead;
-                    bestSilentBody = aimBody;
-                }
-            }
-        }
-
         float dist = 0.0f;
         if (hasLocalPos) {
             float dx = rootPos.x - localPos.x;
@@ -2335,27 +1975,6 @@ static void ds_ff_tick(void) {
         if (!ds_ff_project_world_to_screen(vp, rootPos, &footU, &footV)) continue;
         if (headU < -0.25f || headU > 1.25f || headV < -0.25f || headV > 1.25f) continue;
 
-        if (wantAimbot) {
-            DSFFVec3 aimHead = hasHeadPos
-                ? DSFFVec3{ exactHead.x, exactHead.y + 0.08f, exactHead.z }
-                : DSFFVec3{ rootPos.x, rootPos.y + 1.56f, rootPos.z };
-            DSFFVec3 aimBody = hasHeadPos
-                ? DSFFVec3{ exactHead.x, exactHead.y - 0.30f, exactHead.z }
-                : DSFFVec3{ rootPos.x, rootPos.y + 1.22f, rootPos.z };
-            float aimU = 0.0f, aimV = 0.0f;
-            if (ds_ff_project_world_to_screen(vp, aimHead, &aimU, &aimV)) {
-                float sx = (aimU - 0.5f) * viewW;
-                float sy = (aimV - 0.5f) * viewH;
-                float fovDistPt = sqrtf(sx * sx + sy * sy);
-                if (fovDistPt <= bestSilentDistPt) {
-                    bestSilentDistPt = fovDistPt;
-                    bestSilentEntity = pawn;
-                    bestSilentHead = aimHead;
-                    bestSilentBody = aimBody;
-                }
-            }
-        }
-
         float dist = 0.0f;
         if (hasLocalPos) {
             float dx = rootPos.x - localPos.x;
@@ -2388,39 +2007,15 @@ static void ds_ff_tick(void) {
         }
     }
 
-    bool aimbotFired = false;
-    bool burstUseHead = false;
-    bool hasTargetInFov = ds_ff_valid(bestSilentEntity);
-    if (wantAimbot && ds_ff_valid(localPlayer) && hasTargetInFov) {
-        DSFFVec3 camOrigin = localOrigin;
-        uint64_t mainCamTf = ds_ff_read_ptr(localPlayer + kDSFFPlayerMainCamTransformOffset);
-        DSFFVec3 camPos = {};
-        if (ds_ff_read_transform_pos(mainCamTf, &camPos) && ds_ff_vec3_finite(camPos)) {
-            camOrigin = camPos;
-        }
-        uint64_t localPriForFire = ds_ff_read_ptr(localPlayer + kDSFFEntityPRIDataPoolOffset);
-        bool localFiring = ds_ff_is_local_firing(localPlayer, localPriForFire);
-        burstUseHead = ds_ff_resolve_burst_bone(bestSilentEntity, localFiring);
-        const DSFFVec3 &chosenTarget = burstUseHead ? bestSilentHead : bestSilentBody;
-        aimbotFired = ds_ff_apply_aimbot(
-            localPlayer, camOrigin, localOrigin, chosenTarget, localFiring);
-    } else {
-        g_dsffWasFiring = false;
-        g_dsffLastAimTargetPtr = 0;
-    }
-
     int maxSkelSegs = 0;
     for (int i = 0; i < nextCount; i++) {
         if (next[i].boneSegCount > maxSkelSegs) maxSkelSegs = next[i].boneSegCount;
     }
     char mgName[16] = {};
     ds_ff_read_il2cpp_class_name(matchGame, mgName, sizeof(mgName));
-    const char *aimTag = wantAimbot
-        ? (aimbotFired ? (burstUseHead ? "HEAD" : "BODY") : (hasTargetInFov ? "LOCK" : "ON"))
-        : "OFF";
-    ds_ff_set_status("PID:%u %s T:%d B:%d A:%s",
+    ds_ff_set_status("PID:%u %s T:%d V:%d B:%d",
                      g_dsffPid, mgName[0] ? mgName : "MG",
-                     totalLiveEnemies, maxSkelSegs, aimTag);
+                     totalLiveEnemies, nextCount, maxSkelSegs);
 
     os_unfair_lock_lock(&g_dsffSnapshotLock);
     g_dsffProjectedPlayerCount = nextCount;
