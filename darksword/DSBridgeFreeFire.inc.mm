@@ -69,6 +69,10 @@ static const uint64_t kDSFFPlayerIdTeamIdSubOffset = 0x04ULL;
 static const uint64_t kDSFFPlayerNickNameOffset = 0x508ULL;
 static const uint64_t kDSFFPlayerOriginalNickNameOffset = 0x510ULL;
 static const uint64_t kDSFFPlayerIsClientBotOffset = 0x518ULL;
+static const uint64_t kDSFFPlayerActiveWeaponOffset = 0x678ULL;    // ActiveUISightingWeapon (LLKBKJNHFAO)
+static const uint64_t kDSFFPlayerFallbackWeaponOffset = 0x1970ULL; // CEMHJOIHAHH (LLKBKJNHFAO)
+static const uint64_t kDSFFWeaponItemIdOffset = 0x10ULL;           // DJKGFKKGLKK.HJPOPLNIOEA
+static const uint64_t kDSFFWeaponNameStrOffset = 0x18ULL;          // DJKGFKKGLKK.JANJDCFJMDH
 static const uint64_t kDSFFPlayerHeadNodeOffset = 0x718ULL;
 static const uint64_t kDSFFPlayerHipNodeOffset = 0x720ULL;
 static const uint64_t kDSFFPlayerVisibleMaskObjOffset = 0xB68ULL; // BitArrayBoolean BCPEOONICPE
@@ -86,6 +90,7 @@ static const uint64_t kDSFFReplicationDataValueOffset = 0x18ULL;
 // ELEDMAJOCEG (Player PRI indices)
 static const uint32_t kDSFFPriCurHpIndex = 0;
 static const uint32_t kDSFFPriMaxHpIndex = 1;
+static const uint32_t kDSFFPriItemOnHandIndex = 4;
 static const uint32_t kDSFFPriStatusIndex = 11;
 static const uint32_t kDSFFPriFactionIdIndex = 34;
 static const uint32_t kDSFFPriTrainingZoneIndex = 37;
@@ -175,6 +180,7 @@ static std::atomic<bool> g_dsffEspHealth(true);
 static std::atomic<bool> g_dsffEspNameDist(true);
 static std::atomic<bool> g_dsffEspShowBots(true);
 static std::atomic<bool> g_dsffEspSkeleton(true);
+static std::atomic<bool> g_dsffEspWeapon(true);
 
 static bool ds_ff_esp_enabled(void) {
     return g_dsffEspEnabled.load(std::memory_order_acquire);
@@ -197,6 +203,9 @@ static bool ds_ff_esp_show_bots_enabled(void) {
 static bool ds_ff_esp_skeleton_enabled(void) {
     return g_dsffEspSkeleton.load(std::memory_order_acquire);
 }
+static bool ds_ff_esp_weapon_enabled(void) {
+    return g_dsffEspWeapon.load(std::memory_order_acquire);
+}
 
 static void ds_ff_esp_set_enabled(bool v) {
     g_dsffEspEnabled.store(v, std::memory_order_release);
@@ -218,6 +227,9 @@ static void ds_ff_esp_set_show_bots(bool v) {
 }
 static void ds_ff_esp_set_skeleton(bool v) {
     g_dsffEspSkeleton.store(v, std::memory_order_release);
+}
+static void ds_ff_esp_set_weapon(bool v) {
+    g_dsffEspWeapon.store(v, std::memory_order_release);
 }
 
 static inline bool ds_ff_valid(uint64_t address) {
@@ -1287,6 +1299,46 @@ static void ds_ff_read_player_skeleton(uint64_t player,
     (void)rootPos;
 }
 
+static void ds_ff_read_player_weapon(uint64_t player, uint64_t priPool,
+                                     char *outBuf, size_t outCap) {
+    if (!outBuf || outCap == 0) return;
+    outBuf[0] = '\0';
+
+    uint64_t weapon = ds_ff_read_ptr(player + kDSFFPlayerActiveWeaponOffset);
+    if (!ds_ff_valid(weapon)) {
+        weapon = ds_ff_read_ptr(player + kDSFFPlayerFallbackWeaponOffset);
+    }
+
+    char raw[64] = {};
+    uint32_t itemId = 0;
+    if (ds_ff_valid(weapon)) {
+        uint64_t namePtr = ds_ff_read_ptr(weapon + kDSFFWeaponNameStrOffset);
+        ds_ff_read_il2cpp_string(namePtr, raw, sizeof(raw));
+        itemId = ds_ff_read_u32(weapon + kDSFFWeaponItemIdOffset, 0);
+    }
+    if (itemId == 0 && ds_ff_valid(priPool)) {
+        int32_t priItem = 0;
+        if (ds_ff_read_pri_i32(priPool, kDSFFPriItemOnHandIndex, &priItem) && priItem > 0) {
+            itemId = (uint32_t)priItem;
+        }
+    }
+
+    if (raw[0] != '\0') {
+        const char *clean = raw;
+        if (strncmp(clean, "WEAPON_", 7) == 0) clean += 7;
+        else if (strncmp(clean, "Weapon_", 7) == 0) clean += 7;
+        else if (strncmp(clean, "ITEM_", 5) == 0) clean += 5;
+        strlcpy(outBuf, clean, outCap);
+        return;
+    }
+
+    if (itemId != 0) {
+        snprintf(outBuf, outCap, "WPN %u", itemId);
+    } else {
+        strlcpy(outBuf, "Fist", outCap);
+    }
+}
+
 #pragma mark - Free Fire Main Tick
 
 static void ds_ff_tick(void) {
@@ -1456,6 +1508,7 @@ static void ds_ff_tick(void) {
 
     bool showBots = ds_ff_esp_show_bots_enabled();
     bool wantSkeleton = ds_ff_esp_skeleton_enabled();
+    bool wantWeapon = ds_ff_esp_weapon_enabled();
     DSFFProjectedPlayer next[kDSFFMaxPlayers] = {};
     int nextCount = 0;
     int totalLiveEnemies = 0;
@@ -1603,9 +1656,15 @@ static void ds_ff_tick(void) {
         dst.visible = true;
         dst.hasSkelHead = false;
         dst.boneSegCount = 0;
+        dst.weapon[0] = '\0';
 
         if (wantSkeleton) {
             ds_ff_read_player_skeleton(player, vp, rootPos, dst);
+        }
+
+        dst.weapon[0] = '\0';
+        if (wantWeapon) {
+            ds_ff_read_player_weapon(player, priPool, dst.weapon, sizeof(dst.weapon));
         }
 
         uint64_t namePtr = ds_ff_read_ptr(player + kDSFFPlayerNickNameOffset);
@@ -1678,6 +1737,7 @@ static void ds_ff_tick(void) {
         dst.visible = true;
         dst.hasSkelHead = false;
         dst.boneSegCount = 0;
+        dst.weapon[0] = '\0';
 
         uint64_t namePtr = ds_ff_read_ptr(pawn + kDSFFAIPawnNickNameOffset);
         ds_ff_read_il2cpp_string(namePtr, dst.name, sizeof(dst.name));

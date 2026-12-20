@@ -687,6 +687,7 @@ static bool ds_ff_esp_health_enabled(void);
 static bool ds_ff_esp_name_dist_enabled(void);
 static bool ds_ff_esp_show_bots_enabled(void);
 static bool ds_ff_esp_skeleton_enabled(void);
+static bool ds_ff_esp_weapon_enabled(void);
 static void ds_ff_esp_set_enabled(bool v);
 static void ds_ff_esp_set_box(bool v);
 static void ds_ff_esp_set_line(bool v);
@@ -694,6 +695,7 @@ static void ds_ff_esp_set_health(bool v);
 static void ds_ff_esp_set_name_dist(bool v);
 static void ds_ff_esp_set_show_bots(bool v);
 static void ds_ff_esp_set_skeleton(bool v);
+static void ds_ff_esp_set_weapon(bool v);
 static void ds_ff_copy_status(char *outBuf, size_t outCap);
 
 static NSString * const kDSFFEspEnabledKey = @"ff_esp_enabled";
@@ -703,6 +705,7 @@ static NSString * const kDSFFEspHealthKey = @"ff_esp_health";
 static NSString * const kDSFFEspNameDistKey = @"ff_esp_name_dist";
 static NSString * const kDSFFEspShowBotsKey = @"ff_esp_show_bots";
 static NSString * const kDSFFEspSkeletonKey = @"ff_esp_skeleton";
+static NSString * const kDSFFEspWeaponKey = @"ff_esp_weapon";
 static NSString * const kDSFFMenuAnchorXKey = @"ff_menu_anchor_x";
 static NSString * const kDSFFMenuAnchorYKey = @"ff_menu_anchor_y";
 static NSString * const kDSFFMenuPanelXKey = @"ff_menu_panel_x";
@@ -797,6 +800,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     UISwitch *_botsSwitch;
     UILabel *_skeletonLabel;
     UISwitch *_skeletonSwitch;
+    UILabel *_weaponLabel;
+    UISwitch *_weaponSwitch;
     UIButton *_resetButton;
     CGPoint _buttonAnchorUnit;
     CGPoint _panelAnchorUnit;
@@ -889,6 +894,9 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _skeletonLabel = [self dsMakeRowLabel:@"ESP Skeleton"];
     _skeletonSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
 
+    _weaponLabel = [self dsMakeRowLabel:@"ESP Weapon"];
+    _weaponSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
+
     _resetButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_resetButton setTitle:@"Reset" forState:UIControlStateNormal];
     [_resetButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
@@ -941,6 +949,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _nameDistSwitch.on = loadBoolDefault(kDSFFEspNameDistKey, YES);
     _botsSwitch.on = loadBoolDefault(kDSFFEspShowBotsKey, YES);
     _skeletonSwitch.on = loadBoolDefault(kDSFFEspSkeletonKey, YES);
+    _weaponSwitch.on = loadBoolDefault(kDSFFEspWeaponKey, YES);
 
     id storedAnchorX = [defaults objectForKey:kDSFFMenuAnchorXKey];
     id storedAnchorY = [defaults objectForKey:kDSFFMenuAnchorYKey];
@@ -985,6 +994,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_ff_esp_set_name_dist(_nameDistSwitch.on);
     ds_ff_esp_set_show_bots(_botsSwitch.on);
     ds_ff_esp_set_skeleton(_skeletonSwitch.on);
+    ds_ff_esp_set_weapon(_weaponSwitch.on);
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:_espSwitch.on forKey:kDSFFEspEnabledKey];
@@ -994,6 +1004,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [defaults setBool:_nameDistSwitch.on forKey:kDSFFEspNameDistKey];
     [defaults setBool:_botsSwitch.on forKey:kDSFFEspShowBotsKey];
     [defaults setBool:_skeletonSwitch.on forKey:kDSFFEspSkeletonKey];
+    [defaults setBool:_weaponSwitch.on forKey:kDSFFEspWeaponKey];
 }
 
 - (void)dsSetExpanded:(BOOL)expanded {
@@ -1011,7 +1022,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     CGFloat boundsW = CGRectGetWidth(bounds);
     CGFloat boundsH = CGRectGetHeight(bounds);
     CGFloat panelW = MIN((CGFloat)230.0, MAX((CGFloat)200.0, boundsW - 28.0));
-    CGFloat panelH = 330.0;
+    CGFloat panelH = 360.0;
     CGFloat defaultPanelY = MIN((CGFloat)64.0,
         MAX((CGFloat)10.0, boundsH - panelH - 10.0));
     CGPoint buttonAnchor = _hasButtonAnchor
@@ -1053,10 +1064,10 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _closeButton.frame = CGRectMake(pw - 40.0, 4.0, 34.0, 34.0);
 
     NSArray<UILabel *> *labels = @[
-        _espLabel, _boxLabel, _skeletonLabel, _lineLabel, _healthLabel, _nameDistLabel, _botsLabel
+        _espLabel, _boxLabel, _skeletonLabel, _weaponLabel, _lineLabel, _healthLabel, _nameDistLabel, _botsLabel
     ];
     NSArray<UISwitch *> *switches = @[
-        _espSwitch, _boxSwitch, _skeletonSwitch, _lineSwitch, _healthSwitch, _nameDistSwitch, _botsSwitch
+        _espSwitch, _boxSwitch, _skeletonSwitch, _weaponSwitch, _lineSwitch, _healthSwitch, _nameDistSwitch, _botsSwitch
     ];
     for (NSUInteger i = 0; i < labels.count; i++) {
         CGFloat y = 42.0 + (CGFloat)i * 31.0;
@@ -1101,6 +1112,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _nameDistSwitch.on = YES;
     _botsSwitch.on = YES;
     _skeletonSwitch.on = YES;
+    _weaponSwitch.on = YES;
     [self dsSyncSettingsToReader];
 }
 
@@ -1345,6 +1357,7 @@ static CAShapeLayer *g_ffHealthHighLayer = nil;
 static CAShapeLayer *g_ffHealthMidLayer = nil;
 static CAShapeLayer *g_ffHealthLowLayer = nil;
 static CATextLayer  *g_ffNameLabels[kDSFFMaxPlayers] = {};
+static CATextLayer  *g_ffWeaponLabels[kDSFFMaxPlayers] = {};
 static CATextLayer  *g_ffCounterLabel = nil;
 
 static void ds_hosted_consume_render_snapshot(bool fallback,
@@ -1425,6 +1438,9 @@ static void ds_hosted_ff_hide_all(void) {
         if (g_ffNameLabels[i] && !g_ffNameLabels[i].hidden) {
             g_ffNameLabels[i].hidden = YES;
         }
+        if (g_ffWeaponLabels[i] && !g_ffWeaponLabels[i].hidden) {
+            g_ffWeaponLabels[i].hidden = YES;
+        }
     }
     if (g_ffCounterLabel && !g_ffCounterLabel.hidden) {
         g_ffCounterLabel.hidden = YES;
@@ -1459,6 +1475,7 @@ static void ds_hosted_apply_ff(void) {
 
     bool drawBox = ds_ff_esp_box_enabled();
     bool drawSkeleton = ds_ff_esp_skeleton_enabled();
+    bool drawWeapon = ds_ff_esp_weapon_enabled();
     bool drawLine = ds_ff_esp_line_enabled();
     bool drawHealth = ds_ff_esp_health_enabled();
     bool drawNameDist = ds_ff_esp_name_dist_enabled();
@@ -1474,24 +1491,65 @@ static void ds_hosted_apply_ff(void) {
     CGMutablePathRef hpMidPath = drawHealth ? CGPathCreateMutable() : NULL;
     CGMutablePathRef hpLowPath = drawHealth ? CGPathCreateMutable() : NULL;
 
-    static UIFont *s_nameFont = nil;
+    static UIFont *s_fontSmall = nil;
+    static UIFont *s_fontMid = nil;
+    static UIFont *s_fontLarge = nil;
+    static UIFont *s_weaponSmall = nil;
+    static UIFont *s_weaponMid = nil;
+    static UIFont *s_weaponLarge = nil;
     static UIFont *s_counterFont = nil;
     static NSMutableParagraphStyle *s_centerStyle = nil;
     static dispatch_once_t fontOnce;
     dispatch_once(&fontOnce, ^{
-        s_nameFont = [UIFont systemFontOfSize:10.5 weight:UIFontWeightSemibold];
+        s_fontSmall   = [UIFont systemFontOfSize:8.5 weight:UIFontWeightSemibold];
+        s_fontMid     = [UIFont systemFontOfSize:10.0 weight:UIFontWeightSemibold];
+        s_fontLarge   = [UIFont systemFontOfSize:11.5 weight:UIFontWeightBold];
+        s_weaponSmall = [UIFont systemFontOfSize:8.0 weight:UIFontWeightBold];
+        s_weaponMid   = [UIFont systemFontOfSize:9.5 weight:UIFontWeightBold];
+        s_weaponLarge = [UIFont systemFontOfSize:11.0 weight:UIFontWeightBold];
         s_counterFont = [UIFont boldSystemFontOfSize:14.0];
         s_centerStyle = [[NSMutableParagraphStyle alloc] init];
         s_centerStyle.alignment = NSTextAlignmentCenter;
         s_centerStyle.lineBreakMode = NSLineBreakByTruncatingTail;
+        s_centerStyle.lineSpacing = 0.5;
     });
+
+    auto addCornerBox = [](CGMutablePathRef path, CGRect r) {
+        if (!path) return;
+        CGFloat x1 = CGRectGetMinX(r);
+        CGFloat y1 = CGRectGetMinY(r);
+        CGFloat x2 = CGRectGetMaxX(r);
+        CGFloat y2 = CGRectGetMaxY(r);
+        CGFloat cw = MIN(CGRectGetWidth(r) * 0.28, 16.0);
+        CGFloat ch = MIN(CGRectGetHeight(r) * 0.22, 16.0);
+        if (cw < 3.0) cw = 3.0;
+        if (ch < 3.0) ch = 3.0;
+        // Top-Left corner
+        CGPathMoveToPoint(path, NULL, x1, y1 + ch);
+        CGPathAddLineToPoint(path, NULL, x1, y1);
+        CGPathAddLineToPoint(path, NULL, x1 + cw, y1);
+        // Top-Right corner
+        CGPathMoveToPoint(path, NULL, x2 - cw, y1);
+        CGPathAddLineToPoint(path, NULL, x2, y1);
+        CGPathAddLineToPoint(path, NULL, x2, y1 + ch);
+        // Bottom-Left corner
+        CGPathMoveToPoint(path, NULL, x1, y2 - ch);
+        CGPathAddLineToPoint(path, NULL, x1, y2);
+        CGPathAddLineToPoint(path, NULL, x1 + cw, y2);
+        // Bottom-Right corner
+        CGPathMoveToPoint(path, NULL, x2 - cw, y2);
+        CGPathAddLineToPoint(path, NULL, x2, y2);
+        CGPathAddLineToPoint(path, NULL, x2, y2 - ch);
+    };
 
     int visibleCount = 0;
     for (int i = 0; i < count; i++) {
         const DSFFProjectedPlayer &p = players[i];
         CATextLayer *label = g_ffNameLabels[i];
+        CATextLayer *weaponLabel = g_ffWeaponLabels[i];
         if (!p.visible) {
             if (label && !label.hidden) label.hidden = YES;
+            if (weaponLabel && !weaponLabel.hidden) weaponLabel.hidden = YES;
             continue;
         }
 
@@ -1501,11 +1559,12 @@ static void ds_hosted_apply_ff(void) {
         CGFloat footY = (CGFloat)p.footV * height;
 
         CGFloat boxH = fabs(footY - headY);
-        if (boxH < 10.0) boxH = 10.0;
+        if (boxH < 12.0) boxH = 12.0;
         if (boxH > height * 0.95) boxH = height * 0.95;
         CGFloat boxW = boxH * 0.52;
         CGFloat centerX = (headX + footX) * 0.5;
         CGFloat topY = MIN(headY, footY);
+        CGFloat bottomY = topY + boxH;
         CGRect boxRect = CGRectMake(centerX - boxW * 0.5, topY, boxW, boxH);
 
         visibleCount++;
@@ -1513,7 +1572,7 @@ static void ds_hosted_apply_ff(void) {
         if (drawBox) {
             CGMutablePathRef targetPath = p.knocked ? boxKnockedPath
                                         : (p.isBot ? boxBotPath : boxNormalPath);
-            if (targetPath) CGPathAddRect(targetPath, NULL, boxRect);
+            addCornerBox(targetPath, boxRect);
         }
 
         if (drawSkeleton && (p.boneSegCount > 0 || p.hasSkelHead)) {
@@ -1559,26 +1618,64 @@ static void ds_hosted_apply_ff(void) {
             }
         }
 
+        // Dynamic typography scale by box height (clear up close, compact far away)
+        UIFont *nameFont = boxH >= 110.0 ? s_fontLarge : (boxH >= 48.0 ? s_fontMid : s_fontSmall);
+        UIFont *weaponFont = boxH >= 110.0 ? s_weaponLarge : (boxH >= 48.0 ? s_weaponMid : s_weaponSmall);
+        CGFloat labelW = boxH >= 110.0 ? 180.0 : (boxH >= 48.0 ? 145.0 : 115.0);
+
+        // Weapon name ABOVE the 4-corner box
+        if (drawWeapon && weaponLabel && p.weapon[0] != '\0') {
+            NSString *wpnStr = [NSString stringWithUTF8String:p.weapon];
+            if (wpnStr && wpnStr.length > 0) {
+                NSDictionary *wAttrs = @{
+                    NSFontAttributeName: weaponFont,
+                    NSForegroundColorAttributeName: UIColor.whiteColor,
+                    NSStrokeColorAttributeName: [UIColor colorWithWhite:0.0 alpha:0.95],
+                    NSStrokeWidthAttributeName: @(-3.0),
+                    NSParagraphStyleAttributeName: s_centerStyle,
+                };
+                CGFloat wH = ceil(weaponFont.lineHeight) + 2.0;
+                weaponLabel.string = [[NSAttributedString alloc] initWithString:wpnStr attributes:wAttrs];
+                weaponLabel.frame = CGRectMake(centerX - labelW * 0.5, topY - wH - 2.0, labelW, wH);
+                if (weaponLabel.hidden) weaponLabel.hidden = NO;
+            } else if (!weaponLabel.hidden) {
+                weaponLabel.hidden = YES;
+            }
+        } else if (weaponLabel && !weaponLabel.hidden) {
+            weaponLabel.hidden = YES;
+        }
+
+        // Name + Distance stacked BELOW the 4-corner box
         if (drawNameDist && label) {
             NSString *nameStr = [NSString stringWithUTF8String:p.name];
             if (!nameStr || nameStr.length == 0) {
                 nameStr = p.isBot ? @"BOT" : @"Enemy";
             }
-            NSString *text = p.distance > 0.5f
-                ? [NSString stringWithFormat:@"%@ [%.0fm]", nameStr, p.distance]
-                : nameStr;
-            UIColor *textColor = p.knocked
+            UIColor *nameColor = p.knocked
                 ? UIColor.orangeColor
-                : (p.isBot ? UIColor.cyanColor : UIColor.whiteColor);
-            NSDictionary *attrs = @{
-                NSFontAttributeName: s_nameFont,
-                NSForegroundColorAttributeName: textColor,
-                NSStrokeColorAttributeName: [UIColor colorWithWhite:0.0 alpha:0.9],
-                NSStrokeWidthAttributeName: @(-2.5),
+                : (p.isBot ? [UIColor colorWithRed:0.35 green:0.85 blue:1.0 alpha:1.0] : UIColor.whiteColor);
+            NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:nameStr attributes:@{
+                NSFontAttributeName: nameFont,
+                NSForegroundColorAttributeName: nameColor,
+                NSStrokeColorAttributeName: [UIColor colorWithWhite:0.0 alpha:0.95],
+                NSStrokeWidthAttributeName: @(-3.0),
                 NSParagraphStyleAttributeName: s_centerStyle,
-            };
-            label.string = [[NSAttributedString alloc] initWithString:text attributes:attrs];
-            label.frame = CGRectMake(centerX - 80.0, topY - 17.0, 160.0, 16.0);
+            }];
+            int lineCount = 1;
+            if (p.distance > 0.5f) {
+                NSString *distStr = [NSString stringWithFormat:@"\n%.0fm", p.distance];
+                [attr appendAttributedString:[[NSAttributedString alloc] initWithString:distStr attributes:@{
+                    NSFontAttributeName: nameFont,
+                    NSForegroundColorAttributeName: UIColor.whiteColor,
+                    NSStrokeColorAttributeName: [UIColor colorWithWhite:0.0 alpha:0.95],
+                    NSStrokeWidthAttributeName: @(-3.0),
+                    NSParagraphStyleAttributeName: s_centerStyle,
+                }]];
+                lineCount = 2;
+            }
+            CGFloat totalH = ceil(nameFont.lineHeight * lineCount) + 4.0;
+            label.string = attr;
+            label.frame = CGRectMake(centerX - labelW * 0.5, bottomY + 2.0, labelW, totalH);
             if (label.hidden) label.hidden = NO;
         } else if (label && !label.hidden) {
             label.hidden = YES;
@@ -1588,6 +1685,9 @@ static void ds_hosted_apply_ff(void) {
     for (int i = count; i < kDSFFMaxPlayers; i++) {
         if (g_ffNameLabels[i] && !g_ffNameLabels[i].hidden) {
             g_ffNameLabels[i].hidden = YES;
+        }
+        if (g_ffWeaponLabels[i] && !g_ffWeaponLabels[i].hidden) {
+            g_ffWeaponLabels[i].hidden = YES;
         }
     }
 
@@ -1836,12 +1936,25 @@ static unsigned ds_hosted_overlay_setup_on_main(void) {
         label.contentsScale = scale;
         label.alignmentMode = kCAAlignmentCenter;
         label.truncationMode = kCATruncationEnd;
+        label.wrapped = YES;
         label.fontSize = 10.5;
         label.font = (__bridge CFTypeRef)@"HelveticaNeue-Medium";
         label.foregroundColor = UIColor.whiteColor.CGColor;
         label.hidden = YES;
         [g_hostedLayer addSublayer:label];
         g_ffNameLabels[i] = label;
+
+        CATextLayer *wLabel = [CATextLayer layer];
+        wLabel.actions = noAnim;
+        wLabel.contentsScale = scale;
+        wLabel.alignmentMode = kCAAlignmentCenter;
+        wLabel.truncationMode = kCATruncationEnd;
+        wLabel.fontSize = 9.5;
+        wLabel.font = (__bridge CFTypeRef)@"HelveticaNeue-Bold";
+        wLabel.foregroundColor = UIColor.whiteColor.CGColor;
+        wLabel.hidden = YES;
+        [g_hostedLayer addSublayer:wLabel];
+        g_ffWeaponLabels[i] = wLabel;
     }
 
     g_ffCounterLabel = [CATextLayer layer];
@@ -2028,6 +2141,7 @@ static void ds_hosted_overlay_stop(void) {
         g_ffCounterLabel = nil;
         for (int i = 0; i < kDSFFMaxPlayers; i++) {
             g_ffNameLabels[i] = nil;
+            g_ffWeaponLabels[i] = nil;
         }
         g_hostedContentBounds = CGRectNull;
     });

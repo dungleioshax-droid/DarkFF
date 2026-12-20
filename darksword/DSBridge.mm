@@ -897,6 +897,7 @@ typedef struct {
     int boneSegCount;
     DSFFBoneSeg boneSegs[kDSFFMaxBoneSegments];
     char name[96];
+    char weapon[64];
 } DSFFProjectedPlayer;
 static const int kDSFFMaxPlayers = 64;
 static int ds_ff_copy_projected_players(DSFFProjectedPlayer out[kDSFFMaxPlayers],
