@@ -1359,8 +1359,11 @@ static void ds_finish_disable(void) {
     g_lastHUDContentFrame = CGRectNull;
     g_lastLabelFrame = CGRectNull;
     // Game còn sống thì giải phóng hẳn các page đã map (an toàn); game chết
-    // rồi thì leak như cũ để tránh panic trong teardown.
-    ds_debug_shmem_flush_ex(ds_debug_target_alive());
+    // rồi thì leak như cũ để tránh panic trong teardown. Đồng thời detach
+    // watcher/state của Free Fire để không còn proc watcher chạy nền khi HUD tắt.
+    BOOL targetAlive = ds_debug_target_alive();
+    ds_ff_detach(targetAlive);
+    ds_debug_shmem_flush_ex(targetAlive);
     g_lastWindowHidden = NO;
     g_lastContainerAlpha = -1.0;
     g_lastFontSize = -1.0;
@@ -1371,11 +1374,13 @@ static void ds_finish_disable(void) {
     g_pendingWindowLevelReapply = NO;
     // Keep the selector/class cache too: it belongs to the live channel and
     // makes the next enable skip every remote symbol lookup.
-    // Keep the keepalive running while the SpringBoard channel exists: only a
-    // background-RUNNING (not suspended) process gets applicationWillTerminate:,
-    // which is where the channel is torn down. Suspending here would lose that
-    // callback and leave the hijacked thread behind -> respring on swipe-kill.
-    if (!g_springBoard) ds_stop_keepalive();
+    // Keep the keepalive running once the session has been bootstrapped
+    // (g_dsReady) or a SpringBoard channel exists. With the one-shot channel
+    // design g_springBoard is already nil after enable; stopping keepalive
+    // here lets iOS suspend and Jetsam-kill this process 30m–hours later,
+    // which forces XNU to tear down any intentionally leaked vmshmem named
+    // entries / process-owned state and triggers a delayed reboot.
+    if (!g_springBoard && !g_dsReady.load()) ds_stop_keepalive();
     ds_set_stage(ds_localized(@"HUD closed"));
     notify_post(NOTIFY_RELOAD_APP);
 }
@@ -1601,6 +1606,9 @@ void DSBridgeTeardownForTermination(void) {
                 dispatch_source_cancel(g_hostedTimer);
                 g_hostedTimer = nil;
             }
+            BOOL targetAlive = ds_debug_target_alive();
+            ds_ff_detach(targetAlive);
+            ds_debug_shmem_flush_ex(targetAlive);
             RemoteCall *process = g_springBoard;
             g_springBoard = nil;
             g_hostedRemoteController = 0;

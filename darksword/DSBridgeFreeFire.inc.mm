@@ -75,7 +75,25 @@ static const uint64_t kDSFFWeaponItemIdOffset = 0x10ULL;           // DJKGFKKGLK
 static const uint64_t kDSFFWeaponNameStrOffset = 0x18ULL;          // DJKGFKKGLKK.JANJDCFJMDH
 static const uint64_t kDSFFPlayerHeadNodeOffset = 0x718ULL;
 static const uint64_t kDSFFPlayerHipNodeOffset = 0x720ULL;
-static const uint64_t kDSFFPlayerVisibleMaskObjOffset = 0xB68ULL; // BitArrayBoolean BCPEOONICPE
+static const uint64_t kDSFFPlayerHeadColliderOffset = 0x7B8ULL;          // COW.GamePlay.Player.ECGMGLKPHAG (HeadCollider)
+static const uint64_t kDSFFPlayerVisibleMaskObjOffset = 0xB68ULL;        // BitArrayBoolean BCPEOONICPE
+static const uint64_t kDSFFPlayerLastAimInfoOffset = 0xF18ULL;           // COW.GamePlay.Player.AHIECPJOJOL (JNHPMNJDKEN)
+static const uint64_t kDSFFPlayerLastAuxAimInfoOffset = 0xF20ULL;        // COW.GamePlay.Player.BDIDJEBPDHD (JNHPMNJDKEN)
+static const uint64_t kDSFFPlayerLastAimAdjustedOffset = 0xF28ULL;       // COW.GamePlay.Player.LastAimingInfoFromWeaponAdjusted
+static const uint64_t kDSFFPlayerLastAimTargetOffset = 0xF30ULL;         // COW.GamePlay.Player.<CIAJAPHKPFN>k__BackingField (FDAJGPHKDCE)
+// COW.GamePlay.AttackableEntity & NetworkAIPawn colliders (DUMPFF/dump.cs)
+static const uint64_t kDSFFAttackableLockedColliderOffset = 0x80ULL;     // AttackableEntity.<FNIIINLKLND>k__BackingField
+static const uint64_t kDSFFAIPawnBoxColliderOffset = 0x100ULL;           // NetworkAIPawn.HBBBKAGDLHE
+static const uint64_t kDSFFAIPawnCapsuleColliderOffset = 0x110ULL;       // NetworkAIPawn.NDICJKDEIND
+// COW.GamePlay.JNHPMNJDKEN (HitObjectInfo, DUMPFF/dump.cs TypeDefIndex 36647)
+static const uint64_t kDSFFHitInfoColliderOffset = 0x20ULL;              // FDLEJHEJIOO (Collider)
+static const uint64_t kDSFFHitInfoPointOffset = 0x28ULL;                 // IOOEGEGOKKM (Vector3 HitPoint)
+static const uint64_t kDSFFHitInfoNormalOffset = 0x34ULL;                // FNGPECCEDNC (Vector3 HitNormal)
+static const uint64_t kDSFFHitInfoStartPosOffset = 0x40ULL;              // DMHAABEHJFF (Vector3 StartPos)
+static const uint64_t kDSFFHitInfoRayDirOrEndOffset = 0x4CULL;           // DBLKHBPJNBJ (Vector3 RayDir / EndPos)
+static const uint64_t kDSFFHitInfoDistanceOffset = 0x5CULL;              // IKPHKDEOIGF (float Distance)
+static const uint64_t kDSFFHitInfoBodyPartOffset = 0x64ULL;              // IPHCIFLEPML (EPKKBKAKNIP: Head = 1, Body = 2)
+static const int32_t  kDSFFHitBodyPartHead = 1;
 // EIJPMNHLIFK (Online Training MatchGame) & BCNDIAAEEGK (Offline Training MatchGame)
 static const uint64_t kDSFFTrainingOnlineQueue1Offset = 0x4C8ULL; // Queue<Player_TrainingHumanTarget>
 static const uint64_t kDSFFTrainingOnlineQueue2Offset = 0x4D0ULL; // Queue<Player_TrainingHumanTarget>
@@ -181,6 +199,11 @@ static std::atomic<bool> g_dsffEspNameDist(true);
 static std::atomic<bool> g_dsffEspShowBots(true);
 static std::atomic<bool> g_dsffEspSkeleton(true);
 static std::atomic<bool> g_dsffEspWeapon(true);
+static std::atomic<bool> g_dsffSilentAim(false);
+static std::atomic<bool> g_dsffSilentShowFov(true);
+static std::atomic<float> g_dsffSilentFov(120.0f);
+static std::atomic<float> g_dsffViewportW(844.0f);
+static std::atomic<float> g_dsffViewportH(390.0f);
 
 static bool ds_ff_esp_enabled(void) {
     return g_dsffEspEnabled.load(std::memory_order_acquire);
@@ -205,6 +228,15 @@ static bool ds_ff_esp_skeleton_enabled(void) {
 }
 static bool ds_ff_esp_weapon_enabled(void) {
     return g_dsffEspWeapon.load(std::memory_order_acquire);
+}
+static bool ds_ff_silent_aim_enabled(void) {
+    return g_dsffSilentAim.load(std::memory_order_acquire);
+}
+static bool ds_ff_silent_show_fov_enabled(void) {
+    return g_dsffSilentShowFov.load(std::memory_order_acquire);
+}
+static float ds_ff_silent_fov(void) {
+    return g_dsffSilentFov.load(std::memory_order_acquire);
 }
 
 static void ds_ff_esp_set_enabled(bool v) {
@@ -231,6 +263,23 @@ static void ds_ff_esp_set_skeleton(bool v) {
 static void ds_ff_esp_set_weapon(bool v) {
     g_dsffEspWeapon.store(v, std::memory_order_release);
 }
+static void ds_ff_silent_aim_set_enabled(bool v) {
+    g_dsffSilentAim.store(v, std::memory_order_release);
+}
+static void ds_ff_silent_show_fov_set_enabled(bool v) {
+    g_dsffSilentShowFov.store(v, std::memory_order_release);
+}
+static void ds_ff_silent_set_fov(float radiusPt) {
+    if (!isfinite(radiusPt)) return;
+    if (radiusPt < 40.0f) radiusPt = 40.0f;
+    if (radiusPt > 280.0f) radiusPt = 280.0f;
+    g_dsffSilentFov.store(radiusPt, std::memory_order_release);
+}
+static void ds_ff_set_viewport_size(float width, float height) {
+    if (!isfinite(width) || !isfinite(height) || width < 100.0f || height < 100.0f) return;
+    g_dsffViewportW.store(width, std::memory_order_release);
+    g_dsffViewportH.store(height, std::memory_order_release);
+}
 
 static inline bool ds_ff_valid(uint64_t address) {
     return ds_debug_user_address(address);
@@ -239,6 +288,11 @@ static inline bool ds_ff_valid(uint64_t address) {
 static bool ds_ff_read(uint64_t address, void *buffer, size_t size) {
     if (!g_dsffVmMap || !ds_ff_valid(address) || !buffer || size == 0) return false;
     return ds_debug_read_bytes(g_dsffVmMap, address, buffer, size) ? true : false;
+}
+
+static bool ds_ff_write(uint64_t address, const void *buffer, size_t size) {
+    if (!g_dsffVmMap || !ds_ff_valid(address) || !buffer || size == 0) return false;
+    return ds_debug_write_bytes(g_dsffVmMap, address, buffer, size) ? true : false;
 }
 
 static uint64_t ds_ff_read_ptr(uint64_t address) {
@@ -1339,10 +1393,102 @@ static void ds_ff_read_player_weapon(uint64_t player, uint64_t priPool,
     }
 }
 
+#pragma mark - Free Fire Silent Aim (HitObjectInfo patch)
+
+static inline bool ds_ff_vec3_finite(const DSFFVec3 &v) {
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
+
+static bool ds_ff_patch_hit_info(uint64_t hitInfo,
+                                 const DSFFVec3 &fallbackOrigin,
+                                 uint64_t targetCollider,
+                                 const DSFFVec3 &targetHeadPos) {
+    if (!ds_ff_valid(hitInfo) || !ds_ff_vec3_finite(targetHeadPos)) return false;
+
+    DSFFVec3 startPos = fallbackOrigin;
+    DSFFVec3 existingStart = {};
+    if (ds_ff_read(hitInfo + kDSFFHitInfoStartPosOffset, &existingStart, sizeof(existingStart)) &&
+        ds_ff_vec3_finite(existingStart)) {
+        float ox = existingStart.x - fallbackOrigin.x;
+        float oy = existingStart.y - fallbackOrigin.y;
+        float oz = existingStart.z - fallbackOrigin.z;
+        float originDeltaSq = ox * ox + oy * oy + oz * oz;
+        if (originDeltaSq < 25.0f) {
+            startPos = existingStart;
+        }
+    }
+    if (!ds_ff_vec3_finite(startPos)) return false;
+
+    float dx = targetHeadPos.x - startPos.x;
+    float dy = targetHeadPos.y - startPos.y;
+    float dz = targetHeadPos.z - startPos.z;
+    float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (!isfinite(dist) || dist < 0.2f || dist > 450.0f) return false;
+
+    float invDist = 1.0f / dist;
+    DSFFVec3 rayDir = { dx * invDist, dy * invDist, dz * invDist };
+    DSFFVec3 hitNormal = { -rayDir.x, -rayDir.y, -rayDir.z };
+
+    // Auto-detect whether JNHPMNJDKEN + 0x4C stores a unit ray direction or an end point.
+    DSFFVec3 existingRayOrEnd = {};
+    bool slot4CIsUnitDir = true;
+    if (ds_ff_read(hitInfo + kDSFFHitInfoRayDirOrEndOffset,
+                   &existingRayOrEnd, sizeof(existingRayOrEnd)) &&
+        ds_ff_vec3_finite(existingRayOrEnd)) {
+        float magSq = existingRayOrEnd.x * existingRayOrEnd.x +
+                      existingRayOrEnd.y * existingRayOrEnd.y +
+                      existingRayOrEnd.z * existingRayOrEnd.z;
+        if (magSq > 4.0f) {
+            slot4CIsUnitDir = false;
+        }
+    }
+
+    if (ds_ff_valid(targetCollider)) {
+        ds_ff_write(hitInfo + kDSFFHitInfoColliderOffset, &targetCollider, sizeof(targetCollider));
+    }
+    ds_ff_write(hitInfo + kDSFFHitInfoPointOffset, &targetHeadPos, sizeof(targetHeadPos));
+    ds_ff_write(hitInfo + kDSFFHitInfoNormalOffset, &hitNormal, sizeof(hitNormal));
+    ds_ff_write(hitInfo + kDSFFHitInfoStartPosOffset, &startPos, sizeof(startPos));
+    const DSFFVec3 &slot4CVal = slot4CIsUnitDir ? rayDir : targetHeadPos;
+    ds_ff_write(hitInfo + kDSFFHitInfoRayDirOrEndOffset, &slot4CVal, sizeof(slot4CVal));
+    ds_ff_write(hitInfo + kDSFFHitInfoDistanceOffset, &dist, sizeof(dist));
+    int32_t bodyPart = kDSFFHitBodyPartHead;
+    ds_ff_write(hitInfo + kDSFFHitInfoBodyPartOffset, &bodyPart, sizeof(bodyPart));
+    return true;
+}
+
+static bool ds_ff_apply_silent_aim(uint64_t localPlayer,
+                                   const DSFFVec3 &localOrigin,
+                                   uint64_t targetEntity,
+                                   uint64_t targetCollider,
+                                   const DSFFVec3 &targetHeadPos) {
+    if (!ds_ff_valid(localPlayer) || !ds_ff_valid(targetEntity)) return false;
+    if (!ds_ff_vec3_finite(targetHeadPos)) return false;
+
+    uint64_t hitInfo = ds_ff_read_ptr(localPlayer + kDSFFPlayerLastAimInfoOffset);
+    uint64_t auxHitInfo = ds_ff_read_ptr(localPlayer + kDSFFPlayerLastAuxAimInfoOffset);
+
+    bool patched = false;
+    if (ds_ff_valid(hitInfo)) {
+        patched = ds_ff_patch_hit_info(hitInfo, localOrigin, targetCollider, targetHeadPos) || patched;
+    }
+    if (ds_ff_valid(auxHitInfo) && auxHitInfo != hitInfo) {
+        patched = ds_ff_patch_hit_info(auxHitInfo, localOrigin, targetCollider, targetHeadPos) || patched;
+    }
+    if (patched) {
+        ds_ff_write(localPlayer + kDSFFPlayerLastAimTargetOffset, &targetEntity, sizeof(targetEntity));
+        uint8_t adjusted = 0;
+        ds_ff_write(localPlayer + kDSFFPlayerLastAimAdjustedOffset, &adjusted, sizeof(adjusted));
+    }
+    return patched;
+}
+
 #pragma mark - Free Fire Main Tick
 
 static void ds_ff_tick(void) {
-    if (!ds_ff_esp_enabled()) {
+    bool wantEsp = ds_ff_esp_enabled();
+    bool wantSilent = ds_ff_silent_aim_enabled();
+    if (!wantEsp && !wantSilent) {
         if (g_dsffHasSource.load(std::memory_order_acquire)) {
             ds_ff_clear_published();
         }
@@ -1507,8 +1653,26 @@ static void ds_ff_tick(void) {
         ds_ff_read_ptr(match + kDSFFMatchAIPawnsDictOffset), aiPawns);
 
     bool showBots = ds_ff_esp_show_bots_enabled();
-    bool wantSkeleton = ds_ff_esp_skeleton_enabled();
-    bool wantWeapon = ds_ff_esp_weapon_enabled();
+    bool wantSkeleton = wantEsp && ds_ff_esp_skeleton_enabled();
+    bool wantWeapon = wantEsp && ds_ff_esp_weapon_enabled();
+    float silentFovPt = ds_ff_silent_fov();
+    float viewW = g_dsffViewportW.load(std::memory_order_acquire);
+    float viewH = g_dsffViewportH.load(std::memory_order_acquire);
+    uint64_t bestSilentEntity = 0;
+    uint64_t bestSilentCollider = 0;
+    DSFFVec3 bestSilentHead = {};
+    float bestSilentDistPt = silentFovPt;
+    DSFFVec3 localOrigin = hasLocalPos
+        ? DSFFVec3{ localPos.x, localPos.y + 1.55f, localPos.z }
+        : DSFFVec3{ 0.0f, 0.0f, 0.0f };
+    if (ds_ff_valid(localPlayer)) {
+        uint64_t localHeadNode = ds_ff_read_ptr(localPlayer + kDSFFPlayerHeadNodeOffset);
+        DSFFVec3 localHead = {};
+        if (ds_ff_read_transform_node_pos(localHeadNode, &localHead) &&
+            ds_ff_vec3_finite(localHead)) {
+            localOrigin = localHead;
+        }
+    }
     DSFFProjectedPlayer next[kDSFFMaxPlayers] = {};
     int nextCount = 0;
     int totalLiveEnemies = 0;
@@ -1633,6 +1797,28 @@ static void ds_ff_tick(void) {
         // Discard wildly off-screen projections
         if (headU < -0.25f || headU > 1.25f || headV < -0.25f || headV > 1.25f) continue;
 
+        if (wantSilent && !knocked) {
+            DSFFVec3 aimHead = hasHeadPos
+                ? exactHead
+                : DSFFVec3{ rootPos.x, rootPos.y + 1.52f, rootPos.z };
+            float aimU = 0.0f, aimV = 0.0f;
+            if (ds_ff_project_world_to_screen(vp, aimHead, &aimU, &aimV)) {
+                float sx = (aimU - 0.5f) * viewW;
+                float sy = (aimV - 0.5f) * viewH;
+                float fovDistPt = sqrtf(sx * sx + sy * sy);
+                if (fovDistPt <= bestSilentDistPt) {
+                    uint64_t headCol = ds_ff_read_ptr(player + kDSFFPlayerHeadColliderOffset);
+                    if (!ds_ff_valid(headCol)) {
+                        headCol = ds_ff_read_ptr(player + kDSFFAttackableLockedColliderOffset);
+                    }
+                    bestSilentDistPt = fovDistPt;
+                    bestSilentEntity = player;
+                    bestSilentCollider = headCol;
+                    bestSilentHead = aimHead;
+                }
+            }
+        }
+
         float dist = 0.0f;
         if (hasLocalPos) {
             float dx = rootPos.x - localPos.x;
@@ -1714,6 +1900,31 @@ static void ds_ff_tick(void) {
         if (!ds_ff_project_world_to_screen(vp, rootPos, &footU, &footV)) continue;
         if (headU < -0.25f || headU > 1.25f || headV < -0.25f || headV > 1.25f) continue;
 
+        if (wantSilent) {
+            DSFFVec3 aimHead = hasHeadPos
+                ? exactHead
+                : DSFFVec3{ rootPos.x, rootPos.y + 1.52f, rootPos.z };
+            float aimU = 0.0f, aimV = 0.0f;
+            if (ds_ff_project_world_to_screen(vp, aimHead, &aimU, &aimV)) {
+                float sx = (aimU - 0.5f) * viewW;
+                float sy = (aimV - 0.5f) * viewH;
+                float fovDistPt = sqrtf(sx * sx + sy * sy);
+                if (fovDistPt <= bestSilentDistPt) {
+                    uint64_t pawnCol = ds_ff_read_ptr(pawn + kDSFFAIPawnBoxColliderOffset);
+                    if (!ds_ff_valid(pawnCol)) {
+                        pawnCol = ds_ff_read_ptr(pawn + kDSFFAIPawnCapsuleColliderOffset);
+                    }
+                    if (!ds_ff_valid(pawnCol)) {
+                        pawnCol = ds_ff_read_ptr(pawn + kDSFFAttackableLockedColliderOffset);
+                    }
+                    bestSilentDistPt = fovDistPt;
+                    bestSilentEntity = pawn;
+                    bestSilentCollider = pawnCol;
+                    bestSilentHead = aimHead;
+                }
+            }
+        }
+
         float dist = 0.0f;
         if (hasLocalPos) {
             float dx = rootPos.x - localPos.x;
@@ -1746,15 +1957,22 @@ static void ds_ff_tick(void) {
         }
     }
 
+    bool silentLocked = false;
+    if (wantSilent && ds_ff_valid(bestSilentEntity) && ds_ff_valid(localPlayer)) {
+        silentLocked = ds_ff_apply_silent_aim(
+            localPlayer, localOrigin, bestSilentEntity, bestSilentCollider, bestSilentHead);
+    }
+
     int maxSkelSegs = 0;
     for (int i = 0; i < nextCount; i++) {
         if (next[i].boneSegCount > maxSkelSegs) maxSkelSegs = next[i].boneSegCount;
     }
     char mgName[16] = {};
     ds_ff_read_il2cpp_class_name(matchGame, mgName, sizeof(mgName));
-    ds_ff_set_status("PID:%u %s T:%d V:%d D:%d AI:%d",
+    ds_ff_set_status("PID:%u %s T:%d V:%d S:%s",
                      g_dsffPid, mgName[0] ? mgName : "MG",
-                     totalLiveEnemies, nextCount, dummyCount, aiPawnCount);
+                     totalLiveEnemies, nextCount,
+                     wantSilent ? (silentLocked ? "LOCK" : "ON") : "OFF");
 
     os_unfair_lock_lock(&g_dsffSnapshotLock);
     g_dsffProjectedPlayerCount = nextCount;

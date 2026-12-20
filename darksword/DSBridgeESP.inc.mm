@@ -132,6 +132,8 @@ static dispatch_queue_t ds_debug_regions_queue(void) {
     return queue;
 }
 
+static BOOL ds_pid_alive_userspace(pid_t pid);
+
 // Hot-path policy: NEVER walk the target vm_map on the reader queue. A large
 // map walk can freeze the serial reader for tens-to-hundreds of milliseconds
 // when the game maps a fresh region mid-match. A miss fails the current read
@@ -151,6 +153,15 @@ static void ds_debug_vm_regions_request_async(uint64_t vmMap, pid_t pid) {
     os_unfair_lock_unlock(&g_debugVMRegionsLock);
 
     dispatch_async(ds_debug_regions_queue(), ^{
+        os_unfair_lock_lock(&g_debugVMRegionsLock);
+        BOOL staleBeforeWalk = (generation != g_debugVMRegionsGeneration);
+        os_unfair_lock_unlock(&g_debugVMRegionsLock);
+        if (staleBeforeWalk || !ds_pid_alive_userspace(pid)) {
+            os_unfair_lock_lock(&g_debugVMRegionsLock);
+            g_debugVMRegionsRebuildQueued = NO;
+            os_unfair_lock_unlock(&g_debugVMRegionsLock);
+            return;
+        }
         std::vector<DSDebugVMRegion> regions;
         uint32_t nentries = 0;
         BOOL ok = ds_debug_vm_regions_walk(vmMap, &regions, &nentries);
@@ -688,6 +699,9 @@ static bool ds_ff_esp_name_dist_enabled(void);
 static bool ds_ff_esp_show_bots_enabled(void);
 static bool ds_ff_esp_skeleton_enabled(void);
 static bool ds_ff_esp_weapon_enabled(void);
+static bool ds_ff_silent_aim_enabled(void);
+static bool ds_ff_silent_show_fov_enabled(void);
+static float ds_ff_silent_fov(void);
 static void ds_ff_esp_set_enabled(bool v);
 static void ds_ff_esp_set_box(bool v);
 static void ds_ff_esp_set_line(bool v);
@@ -696,6 +710,10 @@ static void ds_ff_esp_set_name_dist(bool v);
 static void ds_ff_esp_set_show_bots(bool v);
 static void ds_ff_esp_set_skeleton(bool v);
 static void ds_ff_esp_set_weapon(bool v);
+static void ds_ff_silent_aim_set_enabled(bool v);
+static void ds_ff_silent_show_fov_set_enabled(bool v);
+static void ds_ff_silent_set_fov(float radiusPt);
+static void ds_ff_set_viewport_size(float width, float height);
 static void ds_ff_copy_status(char *outBuf, size_t outCap);
 
 static NSString * const kDSFFEspEnabledKey = @"ff_esp_enabled";
@@ -706,6 +724,9 @@ static NSString * const kDSFFEspNameDistKey = @"ff_esp_name_dist";
 static NSString * const kDSFFEspShowBotsKey = @"ff_esp_show_bots";
 static NSString * const kDSFFEspSkeletonKey = @"ff_esp_skeleton";
 static NSString * const kDSFFEspWeaponKey = @"ff_esp_weapon";
+static NSString * const kDSFFSilentAimKey = @"ff_silent_aim";
+static NSString * const kDSFFSilentShowFovKey = @"ff_silent_show_fov";
+static NSString * const kDSFFSilentFovKey = @"ff_silent_fov";
 static NSString * const kDSFFMenuAnchorXKey = @"ff_menu_anchor_x";
 static NSString * const kDSFFMenuAnchorYKey = @"ff_menu_anchor_y";
 static NSString * const kDSFFMenuPanelXKey = @"ff_menu_panel_x";
@@ -802,6 +823,12 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     UISwitch *_skeletonSwitch;
     UILabel *_weaponLabel;
     UISwitch *_weaponSwitch;
+    UILabel *_silentLabel;
+    UISwitch *_silentSwitch;
+    UILabel *_showFovLabel;
+    UISwitch *_showFovSwitch;
+    UILabel *_fovLabel;
+    UISlider *_fovSlider;
     UIButton *_resetButton;
     CGPoint _buttonAnchorUnit;
     CGPoint _panelAnchorUnit;
@@ -897,6 +924,23 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _weaponLabel = [self dsMakeRowLabel:@"ESP Weapon"];
     _weaponSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
 
+    _silentLabel = [self dsMakeRowLabel:@"Silent Aim"];
+    _silentSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
+
+    _showFovLabel = [self dsMakeRowLabel:@"Show FOV"];
+    _showFovSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
+
+    _fovLabel = [self dsMakeRowLabel:@"Silent FOV: 120"];
+    _fovSlider = [[UISlider alloc] initWithFrame:CGRectZero];
+    _fovSlider.minimumValue = 40.0f;
+    _fovSlider.maximumValue = 280.0f;
+    _fovSlider.value = 120.0f;
+    _fovSlider.minimumTrackTintColor = [UIColor colorWithRed:26/255.0 green:188/255.0 blue:156/255.0 alpha:1.0];
+    _fovSlider.maximumTrackTintColor = [UIColor colorWithWhite:1.0 alpha:0.25];
+    [_fovSlider addTarget:self action:@selector(dsFovSliderChanged:)
+         forControlEvents:UIControlEventValueChanged];
+    [_panelView addSubview:_fovSlider];
+
     _resetButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_resetButton setTitle:@"Reset" forState:UIControlStateNormal];
     [_resetButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
@@ -950,6 +994,13 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _botsSwitch.on = loadBoolDefault(kDSFFEspShowBotsKey, YES);
     _skeletonSwitch.on = loadBoolDefault(kDSFFEspSkeletonKey, YES);
     _weaponSwitch.on = loadBoolDefault(kDSFFEspWeaponKey, YES);
+    _silentSwitch.on = loadBoolDefault(kDSFFSilentAimKey, NO);
+    _showFovSwitch.on = loadBoolDefault(kDSFFSilentShowFovKey, YES);
+    id storedFov = [defaults objectForKey:kDSFFSilentFovKey];
+    float fovVal = storedFov ? [storedFov floatValue] : 120.0f;
+    if (!isfinite(fovVal) || fovVal < 40.0f || fovVal > 280.0f) fovVal = 120.0f;
+    _fovSlider.value = fovVal;
+    _fovLabel.text = [NSString stringWithFormat:@"Silent FOV: %.0f", fovVal];
 
     id storedAnchorX = [defaults objectForKey:kDSFFMenuAnchorXKey];
     id storedAnchorY = [defaults objectForKey:kDSFFMenuAnchorYKey];
@@ -995,6 +1046,10 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_ff_esp_set_show_bots(_botsSwitch.on);
     ds_ff_esp_set_skeleton(_skeletonSwitch.on);
     ds_ff_esp_set_weapon(_weaponSwitch.on);
+    ds_ff_silent_aim_set_enabled(_silentSwitch.on);
+    ds_ff_silent_show_fov_set_enabled(_showFovSwitch.on);
+    ds_ff_silent_set_fov(_fovSlider.value);
+    _fovLabel.text = [NSString stringWithFormat:@"Silent FOV: %.0f", _fovSlider.value];
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:_espSwitch.on forKey:kDSFFEspEnabledKey];
@@ -1005,6 +1060,9 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [defaults setBool:_botsSwitch.on forKey:kDSFFEspShowBotsKey];
     [defaults setBool:_skeletonSwitch.on forKey:kDSFFEspSkeletonKey];
     [defaults setBool:_weaponSwitch.on forKey:kDSFFEspWeaponKey];
+    [defaults setBool:_silentSwitch.on forKey:kDSFFSilentAimKey];
+    [defaults setBool:_showFovSwitch.on forKey:kDSFFSilentShowFovKey];
+    [defaults setFloat:_fovSlider.value forKey:kDSFFSilentFovKey];
 }
 
 - (void)dsSetExpanded:(BOOL)expanded {
@@ -1021,8 +1079,9 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     CGRect bounds = _contentView.bounds;
     CGFloat boundsW = CGRectGetWidth(bounds);
     CGFloat boundsH = CGRectGetHeight(bounds);
-    CGFloat panelW = MIN((CGFloat)230.0, MAX((CGFloat)200.0, boundsW - 28.0));
-    CGFloat panelH = 360.0;
+    CGFloat panelW = MIN((CGFloat)236.0, MAX((CGFloat)204.0, boundsW - 28.0));
+    CGFloat maxPanelH = MAX((CGFloat)300.0, boundsH - 20.0);
+    CGFloat panelH = MIN((CGFloat)408.0, maxPanelH);
     CGFloat defaultPanelY = MIN((CGFloat)64.0,
         MAX((CGFloat)10.0, boundsH - panelH - 10.0));
     CGPoint buttonAnchor = _hasButtonAnchor
@@ -1064,19 +1123,25 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _closeButton.frame = CGRectMake(pw - 40.0, 4.0, 34.0, 34.0);
 
     NSArray<UILabel *> *labels = @[
-        _espLabel, _boxLabel, _skeletonLabel, _weaponLabel, _lineLabel, _healthLabel, _nameDistLabel, _botsLabel
+        _espLabel, _boxLabel, _skeletonLabel, _weaponLabel, _lineLabel, _healthLabel,
+        _nameDistLabel, _botsLabel, _silentLabel, _showFovLabel
     ];
     NSArray<UISwitch *> *switches = @[
-        _espSwitch, _boxSwitch, _skeletonSwitch, _weaponSwitch, _lineSwitch, _healthSwitch, _nameDistSwitch, _botsSwitch
+        _espSwitch, _boxSwitch, _skeletonSwitch, _weaponSwitch, _lineSwitch, _healthSwitch,
+        _nameDistSwitch, _botsSwitch, _silentSwitch, _showFovSwitch
     ];
+    CGFloat rowStep = MIN((CGFloat)26.0, MAX((CGFloat)20.0, (CGRectGetHeight(pb) - 146.0) / (CGFloat)labels.count));
     for (NSUInteger i = 0; i < labels.count; i++) {
-        CGFloat y = 42.0 + (CGFloat)i * 31.0;
-        labels[i].frame = CGRectMake(13.0, y, pw - 82.0, 20.0);
-        switches[i].frame = CGRectMake(pw - 62.0, y - 5.0, 51.0, 31.0);
+        CGFloat y = 38.0 + (CGFloat)i * rowStep;
+        labels[i].frame = CGRectMake(13.0, y, pw - 82.0, 18.0);
+        switches[i].frame = CGRectMake(pw - 62.0, y - 6.0, 51.0, 31.0);
     }
+    CGFloat fovY = 38.0 + (CGFloat)labels.count * rowStep + 2.0;
+    _fovLabel.frame = CGRectMake(13.0, fovY, pw - 26.0, 16.0);
+    _fovSlider.frame = CGRectMake(13.0, fovY + 16.0, pw - 26.0, 22.0);
 
-    _statusLabel.frame = CGRectMake(13.0, CGRectGetHeight(pb) - 66.0, pw - 26.0, 26.0);
-    _resetButton.frame = CGRectMake(13.0, CGRectGetHeight(pb) - 36.0, pw - 26.0, 27.0);
+    _statusLabel.frame = CGRectMake(13.0, CGRectGetHeight(pb) - 62.0, pw - 26.0, 24.0);
+    _resetButton.frame = CGRectMake(13.0, CGRectGetHeight(pb) - 34.0, pw - 26.0, 26.0);
 }
 
 - (void)dsRefreshStatus {
@@ -1103,6 +1168,11 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [self dsSyncSettingsToReader];
 }
 
+- (void)dsFovSliderChanged:(UISlider *)sender {
+    (void)sender;
+    [self dsSyncSettingsToReader];
+}
+
 - (void)dsResetTapped:(UIButton *)sender {
     (void)sender;
     _espSwitch.on = YES;
@@ -1113,6 +1183,9 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _botsSwitch.on = YES;
     _skeletonSwitch.on = YES;
     _weaponSwitch.on = YES;
+    _silentSwitch.on = NO;
+    _showFovSwitch.on = YES;
+    _fovSlider.value = 120.0f;
     [self dsSyncSettingsToReader];
 }
 
@@ -1356,6 +1429,7 @@ static CAShapeLayer *g_ffHealthBgLayer = nil;
 static CAShapeLayer *g_ffHealthHighLayer = nil;
 static CAShapeLayer *g_ffHealthMidLayer = nil;
 static CAShapeLayer *g_ffHealthLowLayer = nil;
+static CAShapeLayer *g_ffFovCircleLayer = nil;
 static CATextLayer  *g_ffNameLabels[kDSFFMaxPlayers] = {};
 static CATextLayer  *g_ffWeaponLabels[kDSFFMaxPlayers] = {};
 static CATextLayer  *g_ffCounterLabel = nil;
@@ -1434,6 +1508,7 @@ static void ds_hosted_ff_hide_all(void) {
     if (g_ffHealthHighLayer) g_ffHealthHighLayer.path = NULL;
     if (g_ffHealthMidLayer) g_ffHealthMidLayer.path = NULL;
     if (g_ffHealthLowLayer) g_ffHealthLowLayer.path = NULL;
+    if (g_ffFovCircleLayer) g_ffFovCircleLayer.path = NULL;
     for (int i = 0; i < kDSFFMaxPlayers; i++) {
         if (g_ffNameLabels[i] && !g_ffNameLabels[i].hidden) {
             g_ffNameLabels[i].hidden = YES;
@@ -1450,8 +1525,50 @@ static void ds_hosted_ff_hide_all(void) {
 static void ds_hosted_apply_ff(void) {
     if (!g_hostedLayer) return;
     UIInterfaceOrientation orientation = ds_active_orientation();
-    if (!UIInterfaceOrientationIsLandscape(orientation) || !ds_ff_esp_enabled()) {
+    if (!UIInterfaceOrientationIsLandscape(orientation)) {
         ds_hosted_ff_hide_all();
+        return;
+    }
+
+    const CGFloat width = CGRectGetWidth(g_hostedLayer.bounds);
+    const CGFloat height = CGRectGetHeight(g_hostedLayer.bounds);
+    if (width <= 0.0 || height <= 0.0) {
+        ds_hosted_ff_hide_all();
+        return;
+    }
+    ds_ff_set_viewport_size((float)width, (float)height);
+
+    // Draw Silent Aim FOV circle independently of ESP Master / enemy count.
+    if (g_ffFovCircleLayer) {
+        if (ds_ff_silent_aim_enabled() && ds_ff_silent_show_fov_enabled()) {
+            CGFloat radius = (CGFloat)ds_ff_silent_fov();
+            CGRect fovRect = CGRectMake(width * 0.5 - radius,
+                                        height * 0.5 - radius,
+                                        radius * 2.0, radius * 2.0);
+            CGPathRef fovPath = CGPathCreateWithEllipseInRect(fovRect, NULL);
+            g_ffFovCircleLayer.path = fovPath;
+            CGPathRelease(fovPath);
+        } else {
+            g_ffFovCircleLayer.path = NULL;
+        }
+    }
+
+    if (!ds_ff_esp_enabled()) {
+        if (g_ffBoxNormalLayer) g_ffBoxNormalLayer.path = NULL;
+        if (g_ffBoxKnockedLayer) g_ffBoxKnockedLayer.path = NULL;
+        if (g_ffBoxBotLayer) g_ffBoxBotLayer.path = NULL;
+        if (g_ffSkeletonLayer) g_ffSkeletonLayer.path = NULL;
+        if (g_ffSkeletonKnockedLayer) g_ffSkeletonKnockedLayer.path = NULL;
+        if (g_ffLineLayer) g_ffLineLayer.path = NULL;
+        if (g_ffHealthBgLayer) g_ffHealthBgLayer.path = NULL;
+        if (g_ffHealthHighLayer) g_ffHealthHighLayer.path = NULL;
+        if (g_ffHealthMidLayer) g_ffHealthMidLayer.path = NULL;
+        if (g_ffHealthLowLayer) g_ffHealthLowLayer.path = NULL;
+        for (int i = 0; i < kDSFFMaxPlayers; i++) {
+            if (g_ffNameLabels[i] && !g_ffNameLabels[i].hidden) g_ffNameLabels[i].hidden = YES;
+            if (g_ffWeaponLabels[i] && !g_ffWeaponLabels[i].hidden) g_ffWeaponLabels[i].hidden = YES;
+        }
+        if (g_ffCounterLabel && !g_ffCounterLabel.hidden) g_ffCounterLabel.hidden = YES;
         return;
     }
 
@@ -1460,18 +1577,25 @@ static void ds_hosted_apply_ff(void) {
     int totalEnemyCount = 0;
     int count = ds_ff_copy_projected_players(players, &epoch, &totalEnemyCount);
     if (count <= 0 && totalEnemyCount <= 0) {
-        ds_hosted_ff_hide_all();
+        if (g_ffBoxNormalLayer) g_ffBoxNormalLayer.path = NULL;
+        if (g_ffBoxKnockedLayer) g_ffBoxKnockedLayer.path = NULL;
+        if (g_ffBoxBotLayer) g_ffBoxBotLayer.path = NULL;
+        if (g_ffSkeletonLayer) g_ffSkeletonLayer.path = NULL;
+        if (g_ffSkeletonKnockedLayer) g_ffSkeletonKnockedLayer.path = NULL;
+        if (g_ffLineLayer) g_ffLineLayer.path = NULL;
+        if (g_ffHealthBgLayer) g_ffHealthBgLayer.path = NULL;
+        if (g_ffHealthHighLayer) g_ffHealthHighLayer.path = NULL;
+        if (g_ffHealthMidLayer) g_ffHealthMidLayer.path = NULL;
+        if (g_ffHealthLowLayer) g_ffHealthLowLayer.path = NULL;
+        for (int i = 0; i < kDSFFMaxPlayers; i++) {
+            if (g_ffNameLabels[i] && !g_ffNameLabels[i].hidden) g_ffNameLabels[i].hidden = YES;
+            if (g_ffWeaponLabels[i] && !g_ffWeaponLabels[i].hidden) g_ffWeaponLabels[i].hidden = YES;
+        }
+        if (g_ffCounterLabel && !g_ffCounterLabel.hidden) g_ffCounterLabel.hidden = YES;
         return;
     }
     if (count < 0) count = 0;
     if (count > kDSFFMaxPlayers) count = kDSFFMaxPlayers;
-
-    const CGFloat width = CGRectGetWidth(g_hostedLayer.bounds);
-    const CGFloat height = CGRectGetHeight(g_hostedLayer.bounds);
-    if (width <= 0.0 || height <= 0.0) {
-        ds_hosted_ff_hide_all();
-        return;
-    }
 
     bool drawBox = ds_ff_esp_box_enabled();
     bool drawSkeleton = ds_ff_esp_skeleton_enabled();
@@ -1929,6 +2053,9 @@ static unsigned ds_hosted_overlay_setup_on_main(void) {
         NULL, [UIColor colorWithRed:1.0 green:0.80 blue:0.10 alpha:1.0].CGColor, 0.0, scale, noAnim);
     g_ffHealthLowLayer = ds_ff_make_shape_layer(
         NULL, [UIColor colorWithRed:1.0 green:0.20 blue:0.20 alpha:1.0].CGColor, 0.0, scale, noAnim);
+    g_ffFovCircleLayer = ds_ff_make_shape_layer(
+        [UIColor colorWithRed:0.15 green:0.95 blue:0.85 alpha:0.75].CGColor,
+        NULL, 1.25, scale, noAnim);
 
     for (int i = 0; i < kDSFFMaxPlayers; i++) {
         CATextLayer *label = [CATextLayer layer];
@@ -2138,6 +2265,7 @@ static void ds_hosted_overlay_stop(void) {
         g_ffHealthHighLayer = nil;
         g_ffHealthMidLayer = nil;
         g_ffHealthLowLayer = nil;
+        g_ffFovCircleLayer = nil;
         g_ffCounterLabel = nil;
         for (int i = 0; i < kDSFFMaxPlayers; i++) {
             g_ffNameLabels[i] = nil;
