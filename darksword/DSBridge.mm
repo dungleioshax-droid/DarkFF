@@ -906,6 +906,7 @@ static int ds_ff_copy_projected_players(DSFFProjectedPlayer out[kDSFFMaxPlayers]
 static void ds_ff_overlay_reset(void);
 #include "DSBridgeESP.inc.mm"
 #include "DSBridgeFreeFire.inc.mm"
+#include "DSBridgeAimTouch.inc.mm"
 
 // The HUD lives in its own UIWindow anchored to SBMainWorkspace.mainWindowScene
 // Adding to whatever keyWindow we can find is

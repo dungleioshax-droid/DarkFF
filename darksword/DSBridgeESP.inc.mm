@@ -708,6 +708,17 @@ static void ds_ff_esp_set_show_bots(bool v);
 static void ds_ff_esp_set_skeleton(bool v);
 static void ds_ff_esp_set_weapon(bool v);
 static void ds_ff_copy_status(char *outBuf, size_t outCap);
+// Aim Touch (implemented in DSBridgeAimTouch.inc.mm, included after FreeFire).
+static bool ds_ff_aim_enabled(void);
+static float ds_ff_aim_fov_points(void);
+static void ds_ff_aim_set_enabled(bool v);
+static void ds_ff_aim_set_ignore_knocked(bool v);
+static void ds_ff_aim_set_ignore_bots(bool v);
+static void ds_ff_aim_set_head(bool v);
+static void ds_ff_aim_cancel(void);
+static void ds_ff_aim_cancel_touch_only(void);
+static void ds_ff_aim_load_defaults_once(void);
+static void ds_ff_aim_tick(const DSFFProjectedPlayer *players, int count, CGSize bounds);
 
 static NSString * const kDSFFEspEnabledKey = @"ff_esp_enabled";
 static NSString * const kDSFFEspBoxKey = @"ff_esp_box";
@@ -717,6 +728,10 @@ static NSString * const kDSFFEspNameDistKey = @"ff_esp_name_dist";
 static NSString * const kDSFFEspShowBotsKey = @"ff_esp_show_bots";
 static NSString * const kDSFFEspSkeletonKey = @"ff_esp_skeleton";
 static NSString * const kDSFFEspWeaponKey = @"ff_esp_weapon";
+static NSString * const kDSFFAimEnabledKey = @"ff_aim_enabled";
+static NSString * const kDSFFAimIgnoreKnockedKey = @"ff_aim_ignore_knocked";
+static NSString * const kDSFFAimIgnoreBotsKey = @"ff_aim_ignore_bots";
+static NSString * const kDSFFAimHeadKey = @"ff_aim_head";
 static NSString * const kDSFFMenuAnchorXKey = @"ff_menu_anchor_x";
 static NSString * const kDSFFMenuAnchorYKey = @"ff_menu_anchor_y";
 static NSString * const kDSFFMenuPanelXKey = @"ff_menu_panel_x";
@@ -813,6 +828,14 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     UISwitch *_skeletonSwitch;
     UILabel *_weaponLabel;
     UISwitch *_weaponSwitch;
+    UILabel *_aimLabel;
+    UISwitch *_aimSwitch;
+    UILabel *_aimKnockedLabel;
+    UISwitch *_aimKnockedSwitch;
+    UILabel *_aimBotsLabel;
+    UISwitch *_aimBotsSwitch;
+    UILabel *_aimHeadLabel;
+    UISwitch *_aimHeadSwitch;
     UIButton *_resetButton;
     CGPoint _buttonAnchorUnit;
     CGPoint _panelAnchorUnit;
@@ -908,6 +931,18 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _weaponLabel = [self dsMakeRowLabel:@"ESP Weapon"];
     _weaponSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
 
+    _aimLabel = [self dsMakeRowLabel:@"Aim Touch"];
+    _aimSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
+
+    _aimKnockedLabel = [self dsMakeRowLabel:@"Aim Skip Knocked"];
+    _aimKnockedSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
+
+    _aimBotsLabel = [self dsMakeRowLabel:@"Aim Skip Bots"];
+    _aimBotsSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
+
+    _aimHeadLabel = [self dsMakeRowLabel:@"Aim Head"];
+    _aimHeadSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
+
     _resetButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_resetButton setTitle:@"Reset" forState:UIControlStateNormal];
     [_resetButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
@@ -961,6 +996,10 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _botsSwitch.on = loadBoolDefault(kDSFFEspShowBotsKey, YES);
     _skeletonSwitch.on = loadBoolDefault(kDSFFEspSkeletonKey, YES);
     _weaponSwitch.on = loadBoolDefault(kDSFFEspWeaponKey, YES);
+    _aimSwitch.on = loadBoolDefault(kDSFFAimEnabledKey, NO);
+    _aimKnockedSwitch.on = loadBoolDefault(kDSFFAimIgnoreKnockedKey, YES);
+    _aimBotsSwitch.on = loadBoolDefault(kDSFFAimIgnoreBotsKey, NO);
+    _aimHeadSwitch.on = loadBoolDefault(kDSFFAimHeadKey, YES);
 
     id storedAnchorX = [defaults objectForKey:kDSFFMenuAnchorXKey];
     id storedAnchorY = [defaults objectForKey:kDSFFMenuAnchorYKey];
@@ -1006,6 +1045,12 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_ff_esp_set_show_bots(_botsSwitch.on);
     ds_ff_esp_set_skeleton(_skeletonSwitch.on);
     ds_ff_esp_set_weapon(_weaponSwitch.on);
+    ds_ff_aim_load_defaults_once();
+    ds_ff_aim_set_enabled(_aimSwitch.on);
+    ds_ff_aim_set_ignore_knocked(_aimKnockedSwitch.on);
+    ds_ff_aim_set_ignore_bots(_aimBotsSwitch.on);
+    ds_ff_aim_set_head(_aimHeadSwitch.on);
+    if (!_aimSwitch.on) ds_ff_aim_cancel();
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:_espSwitch.on forKey:kDSFFEspEnabledKey];
@@ -1016,6 +1061,10 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [defaults setBool:_botsSwitch.on forKey:kDSFFEspShowBotsKey];
     [defaults setBool:_skeletonSwitch.on forKey:kDSFFEspSkeletonKey];
     [defaults setBool:_weaponSwitch.on forKey:kDSFFEspWeaponKey];
+    [defaults setBool:_aimSwitch.on forKey:kDSFFAimEnabledKey];
+    [defaults setBool:_aimKnockedSwitch.on forKey:kDSFFAimIgnoreKnockedKey];
+    [defaults setBool:_aimBotsSwitch.on forKey:kDSFFAimIgnoreBotsKey];
+    [defaults setBool:_aimHeadSwitch.on forKey:kDSFFAimHeadKey];
 }
 
 - (void)dsSetExpanded:(BOOL)expanded {
@@ -1033,7 +1082,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     CGFloat boundsW = CGRectGetWidth(bounds);
     CGFloat boundsH = CGRectGetHeight(bounds);
     CGFloat panelW = MIN((CGFloat)230.0, MAX((CGFloat)200.0, boundsW - 28.0));
-    CGFloat panelH = 360.0;
+    CGFloat panelH = MIN((CGFloat)442.0, MAX((CGFloat)300.0, boundsH - 12.0));
     CGFloat defaultPanelY = MIN((CGFloat)64.0,
         MAX((CGFloat)10.0, boundsH - panelH - 10.0));
     CGPoint buttonAnchor = _hasButtonAnchor
@@ -1075,13 +1124,17 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _closeButton.frame = CGRectMake(pw - 40.0, 4.0, 34.0, 34.0);
 
     NSArray<UILabel *> *labels = @[
-        _espLabel, _boxLabel, _skeletonLabel, _weaponLabel, _lineLabel, _healthLabel, _nameDistLabel, _botsLabel
+        _espLabel, _boxLabel, _skeletonLabel, _weaponLabel, _lineLabel, _healthLabel, _nameDistLabel, _botsLabel,
+        _aimLabel, _aimKnockedLabel, _aimBotsLabel, _aimHeadLabel
     ];
     NSArray<UISwitch *> *switches = @[
-        _espSwitch, _boxSwitch, _skeletonSwitch, _weaponSwitch, _lineSwitch, _healthSwitch, _nameDistSwitch, _botsSwitch
+        _espSwitch, _boxSwitch, _skeletonSwitch, _weaponSwitch, _lineSwitch, _healthSwitch, _nameDistSwitch, _botsSwitch,
+        _aimSwitch, _aimKnockedSwitch, _aimBotsSwitch, _aimHeadSwitch
     ];
+    CGFloat rowStep = MIN((CGFloat)28.0,
+                          MAX((CGFloat)22.0, (panelH - 126.0) / 11.0));
     for (NSUInteger i = 0; i < labels.count; i++) {
-        CGFloat y = 42.0 + (CGFloat)i * 31.0;
+        CGFloat y = 40.0 + (CGFloat)i * rowStep;
         labels[i].frame = CGRectMake(13.0, y, pw - 82.0, 20.0);
         switches[i].frame = CGRectMake(pw - 62.0, y - 5.0, 51.0, 31.0);
     }
@@ -1124,6 +1177,10 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _botsSwitch.on = YES;
     _skeletonSwitch.on = YES;
     _weaponSwitch.on = YES;
+    _aimSwitch.on = NO;
+    _aimKnockedSwitch.on = YES;
+    _aimBotsSwitch.on = NO;
+    _aimHeadSwitch.on = YES;
     [self dsSyncSettingsToReader];
 }
 
@@ -1370,6 +1427,7 @@ static CAShapeLayer *g_ffHealthLowLayer = nil;
 static CATextLayer  *g_ffNameLabels[kDSFFMaxPlayers] = {};
 static CATextLayer  *g_ffWeaponLabels[kDSFFMaxPlayers] = {};
 static CATextLayer  *g_ffCounterLabel = nil;
+static CAShapeLayer *g_ffAimFovLayer = nil;
 
 static void ds_hosted_consume_render_snapshot(bool fallback,
                                               double timestamp,
@@ -1456,13 +1514,32 @@ static void ds_hosted_ff_hide_all(void) {
     if (g_ffCounterLabel && !g_ffCounterLabel.hidden) {
         g_ffCounterLabel.hidden = YES;
     }
+    if (g_ffAimFovLayer) g_ffAimFovLayer.path = NULL;
+}
+
+static void ds_hosted_draw_aim_fov(CGFloat width, CGFloat height) {
+    if (!g_ffAimFovLayer) return;
+    if (!ds_ff_aim_enabled() || width <= 0 || height <= 0) {
+        g_ffAimFovLayer.path = NULL;
+        return;
+    }
+    CGFloat radius = (CGFloat)ds_ff_aim_fov_points();
+    CGRect circle = CGRectMake(width * 0.5 - radius, height * 0.5 - radius,
+                               radius * 2.0, radius * 2.0);
+    CGMutablePathRef path = CGPathCreateMutable();
+    CGPathAddEllipseInRect(path, NULL, circle);
+    g_ffAimFovLayer.path = path;
+    CGPathRelease(path);
 }
 
 static void ds_hosted_apply_ff(void) {
     if (!g_hostedLayer) return;
     UIInterfaceOrientation orientation = ds_active_orientation();
-    if (!UIInterfaceOrientationIsLandscape(orientation) || !ds_ff_esp_enabled()) {
+    const CGFloat width = CGRectGetWidth(g_hostedLayer.bounds);
+    const CGFloat height = CGRectGetHeight(g_hostedLayer.bounds);
+    if (width <= 0.0 || height <= 0.0) {
         ds_hosted_ff_hide_all();
+        ds_ff_aim_cancel_touch_only();
         return;
     }
 
@@ -1470,17 +1547,26 @@ static void ds_hosted_apply_ff(void) {
     uint64_t epoch = 0;
     int totalEnemyCount = 0;
     int count = ds_ff_copy_projected_players(players, &epoch, &totalEnemyCount);
-    if (count <= 0 && totalEnemyCount <= 0) {
-        ds_hosted_ff_hide_all();
-        return;
-    }
     if (count < 0) count = 0;
     if (count > kDSFFMaxPlayers) count = kDSFFMaxPlayers;
 
-    const CGFloat width = CGRectGetWidth(g_hostedLayer.bounds);
-    const CGFloat height = CGRectGetHeight(g_hostedLayer.bounds);
-    if (width <= 0.0 || height <= 0.0) {
+    // Aim Touch runs on the same snapshot as ESP, independent of the ESP
+    // master switch (QBL keeps aimbot and ESP toggles separate).
+    ds_ff_aim_load_defaults_once();
+    if (UIInterfaceOrientationIsLandscape(orientation)) {
+        ds_ff_aim_tick(players, count, CGSizeMake(width, height));
+    } else {
+        ds_ff_aim_cancel_touch_only();
+    }
+
+    if (!UIInterfaceOrientationIsLandscape(orientation) || !ds_ff_esp_enabled()) {
         ds_hosted_ff_hide_all();
+        ds_hosted_draw_aim_fov(width, height);
+        return;
+    }
+    if (count <= 0 && totalEnemyCount <= 0) {
+        ds_hosted_ff_hide_all();
+        ds_hosted_draw_aim_fov(width, height);
         return;
     }
 
@@ -1740,6 +1826,8 @@ static void ds_hosted_apply_ff(void) {
             g_ffCounterLabel.hidden = YES;
         }
     }
+
+    ds_hosted_draw_aim_fov(width, height);
 }
 
 static void ds_hosted_consume_render_snapshot(bool fallback,
@@ -1981,6 +2069,10 @@ static unsigned ds_hosted_overlay_setup_on_main(void) {
     g_ffCounterLabel.hidden = YES;
     [g_hostedLayer addSublayer:g_ffCounterLabel];
 
+    g_ffAimFovLayer = ds_ff_make_shape_layer(
+        [UIColor colorWithRed:1.0 green:0.85 blue:0.20 alpha:0.85].CGColor,
+        NULL, 1.2, scale, noAnim);
+
     g_hostedLayerReady.store(true, std::memory_order_release);
     ds_hosted_overlay_start_display_link();
     g_hostedContextId = contextId;
@@ -2150,6 +2242,8 @@ static void ds_hosted_overlay_stop(void) {
         g_ffHealthMidLayer = nil;
         g_ffHealthLowLayer = nil;
         g_ffCounterLabel = nil;
+        g_ffAimFovLayer = nil;
+        ds_ff_aim_cancel();
         for (int i = 0; i < kDSFFMaxPlayers; i++) {
             g_ffNameLabels[i] = nil;
             g_ffWeaponLabels[i] = nil;
