@@ -737,9 +737,29 @@ static NSString * const kDSFFMenuAnchorXKey = @"ff_menu_anchor_x";
 static NSString * const kDSFFMenuAnchorYKey = @"ff_menu_anchor_y";
 static NSString * const kDSFFMenuPanelXKey = @"ff_menu_panel_x";
 static NSString * const kDSFFMenuPanelYKey = @"ff_menu_panel_y";
+static NSString * const kDSFFStreamerModeKey = @"ff_streamer_mode";
+static BOOL g_dsStreamerMode = NO;
 static const double kDSHostedMenuLevel = 10000020.0;
 static const CGFloat kDSHostedMenuButtonSize = 28.0;
 static const CGFloat kDSHostedMenuSymbolSize = 13.0;
+
+static void ds_apply_layer_capture_hidden(CALayer *layer, BOOL hideFromCapture) {
+    if (!layer) return;
+    static SEL setMaskSel = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        setMaskSel = NSSelectorFromString(@"setDisableUpdateMask:");
+    });
+    if (setMaskSel && [layer respondsToSelector:setMaskSel]) {
+        // 0x12 = kCALayerDisableClone (1<<1) | kCALayerDisableCapture (1<<4):
+        // keeps overlay visible on the device screen while excluding it from
+        // screen recording, ReplayKit, AirPlay, and screenshots.
+        uint32_t mask = hideFromCapture ? 0x12u : 0x0u;
+        ((void (*)(id, SEL, uint32_t))objc_msgSend)(layer, setMaskSel, mask);
+    }
+}
+
+static void ds_apply_streamer_mode(BOOL enabled);
 
 static UIImage *ds_hosted_menu_toggle_image(void) {
     static UIImage *image = nil;
@@ -1171,16 +1191,17 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     NSInteger _aimPresetIndex;
 
     // Page 4 (Other / Settings)
+    DSGlassCardView *_streamerCard;
+    UILabel *_streamerLabel;
+    DSGlassSwitch *_streamerSwitch;
     DSGlassCardView *_sysStatusCard;
     DSGlassCardView *_sysQuickCard;
     DSGlassCardView *_sysActionsCard;
-    DSGlassCardView *_aboutCard;
     UILabel *_statusLabel;
     DSGlassButton *_sysEspOnButton;
     DSGlassButton *_sysEspOffButton;
     DSGlassButton *_resetButton;
     DSGlassButton *_hideMenuButton;
-    UILabel *_aboutLabel;
 
     // State & anchors
     CGPoint _buttonAnchorUnit;
@@ -1621,22 +1642,25 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _presetCycleButton.layer.cornerRadius = 8.0;
     [_aimItemsCard addSubview:_presetCycleButton];
 
-    // ---- Page 4: Other / Settings (full height matching Image 3) ----
+    // ---- Page 4: Other / Settings (Streamer Mode + Live Status + Actions + Quick ESP) ----
     UIView *p4 = _pages[4];
+    _streamerCard = [[DSGlassCardView alloc] initWithTitle:@"Streamer Mode"];
+    [p4 addSubview:_streamerCard];
+    _streamerLabel = [self dsMakeRowLabel:@"Hide Hack" inView:_streamerCard];
+    _streamerSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_streamerCard];
+
     _sysStatusCard = [[DSGlassCardView alloc] initWithTitle:@"Live Status"];
     [p4 addSubview:_sysStatusCard];
-    _sysQuickCard = [[DSGlassCardView alloc] initWithTitle:@"Quick ESP"];
-    [p4 addSubview:_sysQuickCard];
     _sysActionsCard = [[DSGlassCardView alloc] initWithTitle:@"Actions"];
     [p4 addSubview:_sysActionsCard];
-    _aboutCard = [[DSGlassCardView alloc] initWithTitle:@"Info"];
-    [p4 addSubview:_aboutCard];
+    _sysQuickCard = [[DSGlassCardView alloc] initWithTitle:@"Quick ESP"];
+    [p4 addSubview:_sysQuickCard];
 
     _statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _statusLabel.text = @"Waiting for Free Fire...";
     _statusLabel.textColor = [UIColor colorWithRed:0.68 green:0.95 blue:0.88 alpha:0.96];
     _statusLabel.font = [UIFont monospacedSystemFontOfSize:10.5 weight:UIFontWeightMedium];
-    _statusLabel.numberOfLines = 3;
+    _statusLabel.numberOfLines = 4;
     _statusLabel.adjustsFontSizeToFitWidth = YES;
     _statusLabel.minimumScaleFactor = 0.8;
     [_sysStatusCard addSubview:_statusLabel];
@@ -1659,13 +1683,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
                                              accent:[UIColor colorWithWhite:1.0 alpha:0.14]
                                              action:@selector(dsCloseTapped:)];
     [_sysActionsCard addSubview:_hideMenuButton];
-
-    _aboutLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _aboutLabel.text = @"Drag header to move • Settings auto-save.";
-    _aboutLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.84];
-    _aboutLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightRegular];
-    _aboutLabel.numberOfLines = 0;
-    [_aboutCard addSubview:_aboutLabel];
 
     // Footer
     _footerLeftLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -1731,6 +1748,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _weaponSwitch.on = loadBoolDefault(kDSFFEspWeaponKey, YES);
     _aimbotSwitch.on = loadBoolDefault(kDSFFAimbotKey, NO);
     _showFovSwitch.on = loadBoolDefault(kDSFFSilentShowFovKey, YES);
+    _streamerSwitch.on = loadBoolDefault(kDSFFStreamerModeKey, NO);
 
     id storedFov = [defaults objectForKey:kDSFFSilentFovKey];
     float fovVal = storedFov ? [storedFov floatValue] : 85.0f;
@@ -1925,6 +1943,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_ff_silent_show_fov_set_enabled(_showFovSwitch.on);
     ds_ff_silent_set_fov(_fovSlider.value);
     ds_ff_aim_speed_set(_speedSlider.value);
+    ds_apply_streamer_mode(_streamerSwitch.on);
 
     _fovValueLabel.text = [NSString stringWithFormat:@"%.0f", _fovSlider.value];
     _speedValueLabel.text = [NSString stringWithFormat:@"%.0f%%", _speedSlider.value * 100.0f];
@@ -1941,6 +1960,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [defaults setBool:_weaponSwitch.on forKey:kDSFFEspWeaponKey];
     [defaults setBool:_aimbotSwitch.on forKey:kDSFFAimbotKey];
     [defaults setBool:_showFovSwitch.on forKey:kDSFFSilentShowFovKey];
+    [defaults setBool:_streamerSwitch.on forKey:kDSFFStreamerModeKey];
     [defaults setFloat:_fovSlider.value forKey:kDSFFSilentFovKey];
     [defaults setFloat:_speedSlider.value forKey:kDSFFAimSpeedKey];
     [defaults setFloat:(float)headRateInt forKey:kDSFFHeadRateKey];
@@ -2095,25 +2115,28 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     } else if (idx == 4) {
         CGFloat leftW = floor((vw - gap) * 0.50);
         CGFloat rightW = vw - gap - leftW;
-        CGFloat topH = floor((vh - gap) * 0.48);
-        CGFloat botH = vh - gap - topH;
+        CGFloat streamerH = 62.0;
+        CGFloat statusH = MAX(60.0, vh - streamerH - gap);
 
-        _sysStatusCard.frame = CGRectMake(0.0, 0.0, leftW, topH);
-        _sysQuickCard.frame = CGRectMake(0.0, topH + gap, leftW, botH);
-        _sysActionsCard.frame = CGRectMake(leftW + gap, 0.0, rightW, topH + 14.0);
-        _aboutCard.frame = CGRectMake(leftW + gap, topH + 14.0 + gap, rightW, MAX(44.0, vh - topH - 14.0 - gap));
+        _streamerCard.frame = CGRectMake(0.0, 0.0, leftW, streamerH);
+        _streamerLabel.frame = CGRectMake(11.0, 29.0, MAX(20.0, leftW - 68.0), 26.0);
+        _streamerSwitch.frame = CGRectMake(leftW - 53.0, 31.0, 42.0, 22.0);
 
-        _statusLabel.frame = CGRectMake(11.0, 28.0, MAX(10.0, leftW - 22.0), MAX(20.0, topH - 34.0));
-        CGFloat qBtnH = MIN(28.0, MAX(22.0, (botH - 38.0) * 0.5));
-        _sysEspOnButton.frame = CGRectMake(10.0, 30.0, MAX(20.0, leftW - 20.0), qBtnH);
-        _sysEspOffButton.frame = CGRectMake(10.0, 30.0 + qBtnH + 6.0, MAX(20.0, leftW - 20.0), qBtnH);
+        _sysStatusCard.frame = CGRectMake(0.0, streamerH + gap, leftW, statusH);
+        _statusLabel.frame = CGRectMake(11.0, 28.0, MAX(10.0, leftW - 22.0), MAX(20.0, statusH - 34.0));
 
-        CGFloat aCardH = CGRectGetHeight(_sysActionsCard.bounds);
-        CGFloat aBtnH = MIN(30.0, MAX(24.0, (aCardH - 40.0) * 0.5));
-        _resetButton.frame = CGRectMake(10.0, 30.0, MAX(20.0, rightW - 20.0), aBtnH);
-        _hideMenuButton.frame = CGRectMake(10.0, 30.0 + aBtnH + 6.0, MAX(20.0, rightW - 20.0), aBtnH);
+        CGFloat rightTopH = floor((vh - gap) * 0.50);
+        CGFloat rightBotH = vh - gap - rightTopH;
+        _sysActionsCard.frame = CGRectMake(leftW + gap, 0.0, rightW, rightTopH);
+        _sysQuickCard.frame = CGRectMake(leftW + gap, rightTopH + gap, rightW, rightBotH);
 
-        _aboutLabel.frame = CGRectMake(11.0, 26.0, MAX(10.0, rightW - 22.0), MAX(16.0, CGRectGetHeight(_aboutCard.bounds) - 30.0));
+        CGFloat aBtnH = MIN(30.0, MAX(22.0, (rightTopH - 40.0) * 0.5));
+        _resetButton.frame = CGRectMake(10.0, 29.0, MAX(20.0, rightW - 20.0), aBtnH);
+        _hideMenuButton.frame = CGRectMake(10.0, 29.0 + aBtnH + 6.0, MAX(20.0, rightW - 20.0), aBtnH);
+
+        CGFloat qBtnH = MIN(30.0, MAX(22.0, (rightBotH - 40.0) * 0.5));
+        _sysEspOnButton.frame = CGRectMake(10.0, 29.0, MAX(20.0, rightW - 20.0), qBtnH);
+        _sysEspOffButton.frame = CGRectMake(10.0, 29.0 + qBtnH + 6.0, MAX(20.0, rightW - 20.0), qBtnH);
     }
 }
 
@@ -2339,6 +2362,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [_weaponSwitch setOn:YES animated:YES];
     [_aimbotSwitch setOn:NO animated:YES];
     [_showFovSwitch setOn:YES animated:YES];
+    [_streamerSwitch setOn:NO animated:YES];
     [_fovSlider setValue:85.0f animated:YES];
     [_speedSlider setValue:0.35f animated:YES];
     [_headRateSlider setValue:40.0f animated:YES];
@@ -2439,6 +2463,24 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 
 @end
 
+static void ds_apply_streamer_mode(BOOL enabled) {
+    g_dsStreamerMode = enabled;
+    void (^apply)(void) = ^{
+        ds_apply_layer_capture_hidden(g_hostedWindow.layer, enabled);
+        ds_apply_layer_capture_hidden(g_hostedESPView.layer, enabled);
+        ds_apply_layer_capture_hidden(g_hostedLayer, enabled);
+        ds_apply_layer_capture_hidden(g_hostedMenuWindow.layer, enabled);
+        if (g_hostedMenuViewController && g_hostedMenuViewController.isViewLoaded) {
+            ds_apply_layer_capture_hidden(g_hostedMenuViewController.view.layer, enabled);
+        }
+    };
+    if (NSThread.isMainThread) {
+        apply();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), apply);
+    }
+}
+
 static void ds_hosted_menu_set_expanded(BOOL expanded) {
     g_hostedMenuExpanded = expanded;
     if (!g_hostedMenuWindow) return;
@@ -2499,6 +2541,7 @@ static unsigned ds_hosted_menu_setup_on_main(void) {
     g_hostedMenuWindow = window;
     g_hostedMenuViewController = rootVC;
     g_hostedMenuContextId = contextId;
+    ds_apply_streamer_mode(g_dsStreamerMode);
     ds_hosted_menu_set_expanded(g_hostedMenuExpanded);
     return contextId;
 }
@@ -3168,6 +3211,7 @@ static unsigned ds_hosted_overlay_setup_on_main(void) {
     g_hostedESPView = espView;
     g_hostedLayer = espView.layer;
     g_hostedLayer.contents = nil;
+    ds_apply_streamer_mode(g_dsStreamerMode);
 
     NSDictionary *noAnim = @{
         @"position": [NSNull null],
