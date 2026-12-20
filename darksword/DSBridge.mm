@@ -873,6 +873,7 @@ static CGRect ds_hud_content_frame(const DSHUDPresentation *presentation,
 
 static void ds_ff_tick(void);
 static bool ds_ff_has_render_source(void);
+static const int kDSFFBoneCount = 16;
 typedef struct {
     uint64_t playerPtr;
     float headU;
@@ -886,7 +887,10 @@ typedef struct {
     bool knocked;
     bool isBot;
     bool visible;
-    char name[64];
+    uint16_t boneValidMask;
+    float boneU[kDSFFBoneCount];
+    float boneV[kDSFFBoneCount];
+    char name[96];
 } DSFFProjectedPlayer;
 static const int kDSFFMaxPlayers = 64;
 static int ds_ff_copy_projected_players(DSFFProjectedPlayer out[kDSFFMaxPlayers],

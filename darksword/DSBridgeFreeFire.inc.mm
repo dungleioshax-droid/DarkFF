@@ -37,6 +37,11 @@ static const uint64_t kDSFFMatchLocalPlayerIdOffset = 0xE0ULL;
 static const uint64_t kDSFFMatchPlayersByIdDictOffset = 0x128ULL;
 static const uint64_t kDSFFMatchPlayersByByteDictOffset = 0x148ULL;
 static const uint64_t kDSFFMatchPlayerListOffset = 0x158ULL;
+static const uint64_t kDSFFMatchTeamsByByteDictOffset = 0x180ULL; // KAEFOOJEJLP: Dictionary<byte, MatchTeam>
+// COW.GamePlay.MatchTeam instance fields
+static const uint64_t kDSFFMatchTeamPlayersDict1Offset = 0x88ULL; // JFNFNLGEFGD: Dictionary<HMGPJFPFGNN, Player>
+static const uint64_t kDSFFMatchTeamPlayersDict2Offset = 0x90ULL; // DLAEFFPGHCI: Dictionary<HMGPJFPFGNN, Player>
+static const uint64_t kDSFFMatchTeamPlayersDict3Offset = 0xA0ULL; // HDKADNJMHPB: Dictionary<HMGPJFPFGNN, Player>
 // UnityEngine.Object / System.String / GCommon.TransformNode
 static const uint64_t kDSFFUnityObjectCachedPtrOffset = 0x10ULL;
 static const uint64_t kDSFFTransformNodeTransformOffset = 0x10ULL;
@@ -44,6 +49,7 @@ static const uint64_t kDSFFStringLengthOffset = 0x10ULL;
 static const uint64_t kDSFFStringFirstCharOffset = 0x14ULL;
 // GCommon.Entity / ReplicationEntity / COW.GamePlay.Player
 static const uint64_t kDSFFEntityRecycleOffset = 0x28ULL;
+static const uint64_t kDSFFEntityCachedTransformNodeDicOffset = 0x48ULL; // Dictionary<string, ITransformNode>
 static const uint64_t kDSFFEntityCachedTransformOffset = 0x58ULL;
 static const uint64_t kDSFFEntityPRIDataPoolOffset = 0x70ULL;
 static const uint64_t kDSFFPlayerIdStructOffset = 0x480ULL;
@@ -61,6 +67,7 @@ static const uint64_t kDSFFReplicationDataValueOffset = 0x18ULL;
 static const uint32_t kDSFFPriCurHpIndex = 0;
 static const uint32_t kDSFFPriMaxHpIndex = 1;
 static const uint32_t kDSFFPriStatusIndex = 11;
+static const uint32_t kDSFFPriFactionIdIndex = 34;
 static const uint32_t kDSFFPriIsKnockDownIndex = 265;
 // Unity native Transform internals (iOS arm64)
 static const uint64_t kDSFFNativeTransformAccessOffset = 0x38ULL;
@@ -143,6 +150,7 @@ static std::atomic<bool> g_dsffEspLine(true);
 static std::atomic<bool> g_dsffEspHealth(true);
 static std::atomic<bool> g_dsffEspNameDist(true);
 static std::atomic<bool> g_dsffEspShowBots(true);
+static std::atomic<bool> g_dsffEspSkeleton(true);
 
 static bool ds_ff_esp_enabled(void) {
     return g_dsffEspEnabled.load(std::memory_order_acquire);
@@ -162,6 +170,9 @@ static bool ds_ff_esp_name_dist_enabled(void) {
 static bool ds_ff_esp_show_bots_enabled(void) {
     return g_dsffEspShowBots.load(std::memory_order_acquire);
 }
+static bool ds_ff_esp_skeleton_enabled(void) {
+    return g_dsffEspSkeleton.load(std::memory_order_acquire);
+}
 
 static void ds_ff_esp_set_enabled(bool v) {
     g_dsffEspEnabled.store(v, std::memory_order_release);
@@ -180,6 +191,9 @@ static void ds_ff_esp_set_name_dist(bool v) {
 }
 static void ds_ff_esp_set_show_bots(bool v) {
     g_dsffEspShowBots.store(v, std::memory_order_release);
+}
+static void ds_ff_esp_set_skeleton(bool v) {
+    g_dsffEspSkeleton.store(v, std::memory_order_release);
 }
 
 static inline bool ds_ff_valid(uint64_t address) {
@@ -745,27 +759,47 @@ static void ds_ff_read_il2cpp_string(uint64_t strPtr, char *outBuf, size_t outCa
     if (!ds_ff_valid(strPtr)) return;
 
     int32_t length = ds_ff_read_i32(strPtr + kDSFFStringLengthOffset, 0);
-    if (length <= 0 || length > 64) return;
-    int32_t toRead = MIN(length, (int32_t)31);
+    if (length <= 0 || length > 128) return;
+    int32_t toRead = MIN(length, (int32_t)48);
 
-    uint16_t utf16[32] = {};
+    uint16_t utf16[48] = {};
     if (!ds_ff_read(strPtr + kDSFFStringFirstCharOffset, utf16, (size_t)toRead * sizeof(uint16_t))) {
         return;
     }
 
     size_t outIdx = 0;
     for (int32_t i = 0; i < toRead && outIdx + 1 < outCap; i++) {
-        uint16_t ch = utf16[i];
-        if (ch == 0) break;
-        if (ch < 0x80) {
-            outBuf[outIdx++] = (char)ch;
-        } else if (ch < 0x800 && outIdx + 2 < outCap) {
-            outBuf[outIdx++] = (char)(0xC0 | (ch >> 6));
-            outBuf[outIdx++] = (char)(0x80 | (ch & 0x3F));
-        } else if (outIdx + 3 < outCap) {
-            outBuf[outIdx++] = (char)(0xE0 | (ch >> 12));
-            outBuf[outIdx++] = (char)(0x80 | ((ch >> 6) & 0x3F));
-            outBuf[outIdx++] = (char)(0x80 | (ch & 0x3F));
+        uint32_t cp = utf16[i];
+        if (cp == 0) break;
+        if (cp < 0x20) continue; // skip control chars
+        if (cp >= 0xD800 && cp <= 0xDBFF && (i + 1) < toRead) {
+            uint16_t lo = utf16[i + 1];
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000U + (((cp - 0xD800U) << 10) | (lo - 0xDC00U));
+                i++;
+            } else {
+                continue;
+            }
+        } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+            continue;
+        }
+
+        if (cp < 0x80) {
+            outBuf[outIdx++] = (char)cp;
+        } else if (cp < 0x800 && outIdx + 2 < outCap) {
+            outBuf[outIdx++] = (char)(0xC0 | (cp >> 6));
+            outBuf[outIdx++] = (char)(0x80 | (cp & 0x3F));
+        } else if (cp < 0x10000 && outIdx + 3 < outCap) {
+            outBuf[outIdx++] = (char)(0xE0 | (cp >> 12));
+            outBuf[outIdx++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            outBuf[outIdx++] = (char)(0x80 | (cp & 0x3F));
+        } else if (outIdx + 4 < outCap) {
+            outBuf[outIdx++] = (char)(0xF0 | (cp >> 18));
+            outBuf[outIdx++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+            outBuf[outIdx++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            outBuf[outIdx++] = (char)(0x80 | (cp & 0x3F));
+        } else {
+            break;
         }
     }
     outBuf[outIdx] = '\0';
@@ -856,6 +890,151 @@ static int ds_ff_collect_players_from_list(uint64_t listPtr, uint64_t outPlayers
     return found;
 }
 
+// Collect all teammate Player* pointers from Match.KAEFOOJEJLP (Dictionary<byte, MatchTeam>)
+static int ds_ff_collect_local_teammates(uint64_t match, uint64_t localPlayer,
+                                         uint64_t outTeammates[32]) {
+    if (!ds_ff_valid(match) || !ds_ff_valid(localPlayer)) return 0;
+    uint64_t teamsDict = ds_ff_read_ptr(match + kDSFFMatchTeamsByByteDictOffset);
+    if (!ds_ff_valid(teamsDict)) return 0;
+
+    uint64_t teamPtrs[kDSFFMaxPlayers] = {};
+    int teamCount = ds_ff_collect_players_from_byte_dict(teamsDict, teamPtrs);
+    if (teamCount <= 0) return 0;
+
+    static const uint64_t kTeamDictOffsets[] = {
+        kDSFFMatchTeamPlayersDict1Offset,
+        kDSFFMatchTeamPlayersDict2Offset,
+        kDSFFMatchTeamPlayersDict3Offset,
+    };
+
+    for (int t = 0; t < teamCount; t++) {
+        uint64_t team = teamPtrs[t];
+        if (!ds_ff_valid(team)) continue;
+
+        uint64_t members[32] = {};
+        int memberCount = 0;
+        bool containsLocal = false;
+
+        for (size_t d = 0; d < sizeof(kTeamDictOffsets) / sizeof(kTeamDictOffsets[0]); d++) {
+            uint64_t dictPtr = ds_ff_read_ptr(team + kTeamDictOffsets[d]);
+            if (!ds_ff_valid(dictPtr)) continue;
+            uint64_t tmp[kDSFFMaxPlayers] = {};
+            int n = ds_ff_collect_players_from_id_dict(dictPtr, tmp);
+            for (int j = 0; j < n; j++) {
+                uint64_t p = tmp[j];
+                if (p == localPlayer) containsLocal = true;
+                bool dup = false;
+                for (int k = 0; k < memberCount; k++) {
+                    if (members[k] == p) { dup = true; break; }
+                }
+                if (!dup && memberCount < 32) {
+                    members[memberCount++] = p;
+                }
+            }
+        }
+
+        if (containsLocal) {
+            memcpy(outTeammates, members, sizeof(uint64_t) * (size_t)memberCount);
+            return memberCount;
+        }
+    }
+    return 0;
+}
+
+static bool ds_ff_is_in_ptr_list(uint64_t ptr, const uint64_t *list, int count) {
+    for (int i = 0; i < count; i++) {
+        if (list[i] == ptr) return true;
+    }
+    return false;
+}
+
+// Map Free Fire bone_* name (from DUMPFF/stringliteral.json) to DSFFBoneIdx (0..15)
+static int ds_ff_bone_index_from_name(const char *name) {
+    if (!name || name[0] == '\0') return -1;
+    if (strcmp(name, "bone_Head") == 0) return 0;
+    if (strcmp(name, "bone_Neck") == 0) return 1;
+    if (strcmp(name, "bone_Spine1") == 0 || strcmp(name, "bone_Spine01") == 0 ||
+        strcmp(name, "bone_Spine") == 0) return 2;
+    if (strcmp(name, "bone_Hips") == 0 || strcmp(name, "bone_Pelvis") == 0) return 3;
+    if (strcmp(name, "bone_LeftArm") == 0 || strcmp(name, "bone_LeftClav") == 0) return 4;
+    if (strcmp(name, "bone_LeftForeArm") == 0) return 5;
+    if (strcmp(name, "bone_LeftHand") == 0) return 6;
+    if (strcmp(name, "bone_RightArm") == 0 || strcmp(name, "bone_RightClav") == 0) return 7;
+    if (strcmp(name, "bone_RightForeArm") == 0) return 8;
+    if (strcmp(name, "bone_RightHand") == 0) return 9;
+    if (strcmp(name, "bone_LeftLegUpper") == 0) return 10;
+    if (strcmp(name, "bone_LeftLeg") == 0) return 11;
+    if (strcmp(name, "bone_LeftAnkle") == 0 || strcmp(name, "bone_LeftToe") == 0) return 12;
+    if (strcmp(name, "bone_RightLegUpper") == 0) return 13;
+    if (strcmp(name, "bone_RightLeg") == 0) return 14;
+    if (strcmp(name, "bone_RightAnkle") == 0 || strcmp(name, "bone_RightToe") == 0) return 15;
+    return -1;
+}
+
+// Read skeleton bone positions from Entity.m_cachedTransformNodeDic (player + 0x48)
+static void ds_ff_read_player_skeleton(uint64_t player,
+                                       const float vp[16],
+                                       bool hasHead, const DSFFVec3 &headWorld,
+                                       bool hasHip, const DSFFVec3 &hipWorld,
+                                       DSFFProjectedPlayer &dst) {
+    dst.boneValidMask = 0;
+
+    uint64_t boneNodes[kDSFFBoneCount] = {};
+    uint64_t dicPtr = ds_ff_read_ptr(player + kDSFFEntityCachedTransformNodeDicOffset);
+    if (ds_ff_valid(dicPtr)) {
+        uint64_t entriesArr = ds_ff_read_ptr(dicPtr + kDSFFDictEntriesOffset);
+        int32_t count = ds_ff_read_i32(dicPtr + kDSFFDictCountOffset, 0);
+        if (ds_ff_valid(entriesArr) && count > 0 && count <= 128) {
+            uint64_t maxLen = ds_ff_read_ptr(entriesArr + kDSFFArrayLengthOffset);
+            if (maxLen > 0 && maxLen <= 256) {
+                int limit = (int)MIN((uint64_t)count, maxLen);
+                struct {
+                    int32_t hashCode;
+                    int32_t next;
+                    uint64_t keyStr;
+                    uint64_t nodeVal;
+                } entry = {};
+                for (int i = 0; i < limit; i++) {
+                    if (!ds_ff_read(entriesArr + kDSFFArrayDataOffset + (uint64_t)i * sizeof(entry),
+                                    &entry, sizeof(entry))) {
+                        continue;
+                    }
+                    if (entry.hashCode < 0) continue;
+                    if (!ds_ff_valid(entry.keyStr) || !ds_ff_valid(entry.nodeVal)) continue;
+                    char boneName[48] = {};
+                    ds_ff_read_il2cpp_string(entry.keyStr, boneName, sizeof(boneName));
+                    int bIdx = ds_ff_bone_index_from_name(boneName);
+                    if (bIdx >= 0 && bIdx < kDSFFBoneCount && boneNodes[bIdx] == 0) {
+                        boneNodes[bIdx] = entry.nodeVal;
+                    }
+                }
+            }
+        }
+    }
+
+    for (int b = 0; b < kDSFFBoneCount; b++) {
+        DSFFVec3 pos = {};
+        bool ok = false;
+        if (boneNodes[b]) {
+            ok = ds_ff_read_transform_node_pos(boneNodes[b], &pos);
+        } else if (b == 0 && hasHead) {
+            pos = headWorld;
+            ok = true;
+        } else if (b == 3 && hasHip) {
+            pos = hipWorld;
+            ok = true;
+        }
+        if (!ok) continue;
+
+        float u = 0.0f, v = 0.0f;
+        if (!ds_ff_project_world_to_screen(vp, pos, &u, &v)) continue;
+        if (u < -0.35f || u > 1.35f || v < -0.35f || v > 1.35f) continue;
+        dst.boneU[b] = u;
+        dst.boneV[b] = v;
+        dst.boneValidMask |= (uint16_t)(1u << b);
+    }
+}
+
 #pragma mark - Free Fire Main Tick
 
 static void ds_ff_tick(void) {
@@ -911,14 +1090,21 @@ static void ds_ff_tick(void) {
         g_dsffCameraMatrixVerifiedWithLocal = false;
     }
 
-    // 3. LocalPlayer, LocalTeamId, and LocalPosition (needed for ground-truth VP check)
+    // 3. LocalPlayer, LocalTeam mates, LocalFactionId, and LocalPosition
     uint64_t localPlayer = ds_ff_read_ptr(match + kDSFFMatchLocalPlayerOffset);
-    uint32_t localTeamId = 0;
+    int32_t localFactionId = -1;
     DSFFVec3 localPos = {};
     bool hasLocalPos = false;
+    uint64_t teammatePtrs[32] = {};
+    int teammateCount = ds_ff_collect_local_teammates(match, localPlayer, teammatePtrs);
     if (ds_ff_valid(localPlayer)) {
-        localTeamId = ds_ff_read_u32(
-            localPlayer + kDSFFPlayerIdStructOffset + kDSFFPlayerIdTeamIdSubOffset, 0);
+        uint64_t localPri = ds_ff_read_ptr(localPlayer + kDSFFEntityPRIDataPoolOffset);
+        if (ds_ff_valid(localPri)) {
+            int32_t fVal = -1;
+            if (ds_ff_read_pri_i32(localPri, kDSFFPriFactionIdIndex, &fVal) && fVal > 0) {
+                localFactionId = fVal;
+            }
+        }
         uint64_t localTransform = ds_ff_read_ptr(
             localPlayer + kDSFFEntityCachedTransformOffset);
         hasLocalPos = ds_ff_read_transform_pos(localTransform, &localPos);
@@ -929,9 +1115,6 @@ static void ds_ff_tick(void) {
                 hasLocalPos = true;
             }
         }
-    } else {
-        localTeamId = ds_ff_read_u32(
-            match + kDSFFMatchLocalPlayerIdOffset + kDSFFPlayerIdTeamIdSubOffset, 0);
     }
 
     // 4. CameraControllerManager -> MainCamera -> nativeCamera -> ViewProjection
@@ -963,6 +1146,7 @@ static void ds_ff_tick(void) {
     }
 
     bool showBots = ds_ff_esp_show_bots_enabled();
+    bool wantSkeleton = ds_ff_esp_skeleton_enabled();
     DSFFProjectedPlayer next[kDSFFMaxPlayers] = {};
     int nextCount = 0;
 
@@ -973,22 +1157,29 @@ static void ds_ff_tick(void) {
         // Skip recycled entities
         if (ds_ff_read_u8(player + kDSFFEntityRecycleOffset, 0) != 0) continue;
 
-        // Skip teammates (when teamId is non-zero)
-        uint32_t teamId = ds_ff_read_u32(
-            player + kDSFFPlayerIdStructOffset + kDSFFPlayerIdTeamIdSubOffset, 0);
-        if (localTeamId != 0 && teamId == localTeamId) continue;
+        // Skip teammates via MatchTeam membership (BR Squad/Duo, CS, Custom, etc.)
+        if (teammateCount > 0 && ds_ff_is_in_ptr_list(player, teammatePtrs, teammateCount)) {
+            continue;
+        }
 
         // Bot filter
         bool isBot = ds_ff_read_u8(player + kDSFFPlayerIsClientBotOffset, 0) != 0;
         if (isBot && !showBots) continue;
 
-        // Read HP / MaxHP / KnockDown from PRIDataPool
+        // Read HP / MaxHP / KnockDown / FactionId from PRIDataPool
         uint64_t priPool = ds_ff_read_ptr(player + kDSFFEntityPRIDataPoolOffset);
         int32_t hp = 200;
         int32_t maxHp = 200;
         bool hpValid = false;
         bool knocked = false;
         if (ds_ff_valid(priPool)) {
+            if (localFactionId > 0) {
+                int32_t pFaction = -1;
+                if (ds_ff_read_pri_i32(priPool, kDSFFPriFactionIdIndex, &pFaction) &&
+                    pFaction == localFactionId) {
+                    continue;
+                }
+            }
             int32_t curHpVal = 0;
             if (ds_ff_read_pri_i32(priPool, kDSFFPriCurHpIndex, &curHpVal)) {
                 hp = curHpVal;
@@ -1006,18 +1197,19 @@ static void ds_ff_tick(void) {
         if (hpValid && hp <= 0) continue;
         if (maxHp < hp) maxHp = hp > 0 ? hp : 200;
 
-        // World positions: root (feet) and head (with Hip/Head node fallback)
+        // World positions: root (feet), hip, and head
         uint64_t rootTransform = ds_ff_read_ptr(player + kDSFFEntityCachedTransformOffset);
         DSFFVec3 rootPos = {};
         bool hasRootPos = ds_ff_read_transform_pos(rootTransform, &rootPos);
         uint64_t headNode = ds_ff_read_ptr(player + kDSFFPlayerHeadNodeOffset);
         DSFFVec3 exactHead = {};
         bool hasHeadPos = ds_ff_read_transform_node_pos(headNode, &exactHead);
+        uint64_t hipNode = ds_ff_read_ptr(player + kDSFFPlayerHipNodeOffset);
+        DSFFVec3 exactHip = {};
+        bool hasHipPos = ds_ff_read_transform_node_pos(hipNode, &exactHip);
         if (!hasRootPos) {
-            uint64_t hipNode = ds_ff_read_ptr(player + kDSFFPlayerHipNodeOffset);
-            DSFFVec3 hipPos = {};
-            if (ds_ff_read_transform_node_pos(hipNode, &hipPos)) {
-                rootPos = { hipPos.x, hipPos.y - 0.95f, hipPos.z };
+            if (hasHipPos) {
+                rootPos = { exactHip.x, exactHip.y - 0.95f, exactHip.z };
                 hasRootPos = true;
             } else if (hasHeadPos) {
                 rootPos = { exactHead.x, exactHead.y - 1.65f, exactHead.z };
@@ -1065,6 +1257,11 @@ static void ds_ff_tick(void) {
         dst.knocked = knocked;
         dst.isBot = isBot;
         dst.visible = true;
+        dst.boneValidMask = 0;
+
+        if (wantSkeleton) {
+            ds_ff_read_player_skeleton(player, vp, hasHeadPos, exactHead, hasHipPos, exactHip, dst);
+        }
 
         uint64_t namePtr = ds_ff_read_ptr(player + kDSFFPlayerNickNameOffset);
         if (!ds_ff_valid(namePtr)) {

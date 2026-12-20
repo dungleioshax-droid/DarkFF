@@ -686,12 +686,14 @@ static bool ds_ff_esp_line_enabled(void);
 static bool ds_ff_esp_health_enabled(void);
 static bool ds_ff_esp_name_dist_enabled(void);
 static bool ds_ff_esp_show_bots_enabled(void);
+static bool ds_ff_esp_skeleton_enabled(void);
 static void ds_ff_esp_set_enabled(bool v);
 static void ds_ff_esp_set_box(bool v);
 static void ds_ff_esp_set_line(bool v);
 static void ds_ff_esp_set_health(bool v);
 static void ds_ff_esp_set_name_dist(bool v);
 static void ds_ff_esp_set_show_bots(bool v);
+static void ds_ff_esp_set_skeleton(bool v);
 static void ds_ff_copy_status(char *outBuf, size_t outCap);
 
 static NSString * const kDSFFEspEnabledKey = @"ff_esp_enabled";
@@ -700,6 +702,7 @@ static NSString * const kDSFFEspLineKey = @"ff_esp_line";
 static NSString * const kDSFFEspHealthKey = @"ff_esp_health";
 static NSString * const kDSFFEspNameDistKey = @"ff_esp_name_dist";
 static NSString * const kDSFFEspShowBotsKey = @"ff_esp_show_bots";
+static NSString * const kDSFFEspSkeletonKey = @"ff_esp_skeleton";
 static NSString * const kDSFFMenuAnchorXKey = @"ff_menu_anchor_x";
 static NSString * const kDSFFMenuAnchorYKey = @"ff_menu_anchor_y";
 static NSString * const kDSFFMenuPanelXKey = @"ff_menu_panel_x";
@@ -792,6 +795,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     UISwitch *_nameDistSwitch;
     UILabel *_botsLabel;
     UISwitch *_botsSwitch;
+    UILabel *_skeletonLabel;
+    UISwitch *_skeletonSwitch;
     UIButton *_resetButton;
     CGPoint _buttonAnchorUnit;
     CGPoint _panelAnchorUnit;
@@ -881,6 +886,9 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _botsLabel = [self dsMakeRowLabel:@"Show Bots"];
     _botsSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
 
+    _skeletonLabel = [self dsMakeRowLabel:@"ESP Skeleton"];
+    _skeletonSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
+
     _resetButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_resetButton setTitle:@"Reset" forState:UIControlStateNormal];
     [_resetButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
@@ -932,6 +940,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _healthSwitch.on = loadBoolDefault(kDSFFEspHealthKey, YES);
     _nameDistSwitch.on = loadBoolDefault(kDSFFEspNameDistKey, YES);
     _botsSwitch.on = loadBoolDefault(kDSFFEspShowBotsKey, YES);
+    _skeletonSwitch.on = loadBoolDefault(kDSFFEspSkeletonKey, YES);
 
     id storedAnchorX = [defaults objectForKey:kDSFFMenuAnchorXKey];
     id storedAnchorY = [defaults objectForKey:kDSFFMenuAnchorYKey];
@@ -975,6 +984,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_ff_esp_set_health(_healthSwitch.on);
     ds_ff_esp_set_name_dist(_nameDistSwitch.on);
     ds_ff_esp_set_show_bots(_botsSwitch.on);
+    ds_ff_esp_set_skeleton(_skeletonSwitch.on);
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:_espSwitch.on forKey:kDSFFEspEnabledKey];
@@ -983,6 +993,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [defaults setBool:_healthSwitch.on forKey:kDSFFEspHealthKey];
     [defaults setBool:_nameDistSwitch.on forKey:kDSFFEspNameDistKey];
     [defaults setBool:_botsSwitch.on forKey:kDSFFEspShowBotsKey];
+    [defaults setBool:_skeletonSwitch.on forKey:kDSFFEspSkeletonKey];
 }
 
 - (void)dsSetExpanded:(BOOL)expanded {
@@ -1000,7 +1011,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     CGFloat boundsW = CGRectGetWidth(bounds);
     CGFloat boundsH = CGRectGetHeight(bounds);
     CGFloat panelW = MIN((CGFloat)230.0, MAX((CGFloat)200.0, boundsW - 28.0));
-    CGFloat panelH = 300.0;
+    CGFloat panelH = 330.0;
     CGFloat defaultPanelY = MIN((CGFloat)64.0,
         MAX((CGFloat)10.0, boundsH - panelH - 10.0));
     CGPoint buttonAnchor = _hasButtonAnchor
@@ -1042,10 +1053,10 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _closeButton.frame = CGRectMake(pw - 40.0, 4.0, 34.0, 34.0);
 
     NSArray<UILabel *> *labels = @[
-        _espLabel, _boxLabel, _lineLabel, _healthLabel, _nameDistLabel, _botsLabel
+        _espLabel, _boxLabel, _skeletonLabel, _lineLabel, _healthLabel, _nameDistLabel, _botsLabel
     ];
     NSArray<UISwitch *> *switches = @[
-        _espSwitch, _boxSwitch, _lineSwitch, _healthSwitch, _nameDistSwitch, _botsSwitch
+        _espSwitch, _boxSwitch, _skeletonSwitch, _lineSwitch, _healthSwitch, _nameDistSwitch, _botsSwitch
     ];
     for (NSUInteger i = 0; i < labels.count; i++) {
         CGFloat y = 42.0 + (CGFloat)i * 31.0;
@@ -1089,6 +1100,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _healthSwitch.on = YES;
     _nameDistSwitch.on = YES;
     _botsSwitch.on = YES;
+    _skeletonSwitch.on = YES;
     [self dsSyncSettingsToReader];
 }
 
@@ -1325,6 +1337,8 @@ static CADisplayLink *g_hostedDisplayLink = nil;
 static CAShapeLayer *g_ffBoxNormalLayer = nil;
 static CAShapeLayer *g_ffBoxKnockedLayer = nil;
 static CAShapeLayer *g_ffBoxBotLayer = nil;
+static CAShapeLayer *g_ffSkeletonLayer = nil;
+static CAShapeLayer *g_ffSkeletonKnockedLayer = nil;
 static CAShapeLayer *g_ffLineLayer = nil;
 static CAShapeLayer *g_ffHealthBgLayer = nil;
 static CAShapeLayer *g_ffHealthHighLayer = nil;
@@ -1400,6 +1414,8 @@ static void ds_hosted_ff_hide_all(void) {
     if (g_ffBoxNormalLayer) g_ffBoxNormalLayer.path = NULL;
     if (g_ffBoxKnockedLayer) g_ffBoxKnockedLayer.path = NULL;
     if (g_ffBoxBotLayer) g_ffBoxBotLayer.path = NULL;
+    if (g_ffSkeletonLayer) g_ffSkeletonLayer.path = NULL;
+    if (g_ffSkeletonKnockedLayer) g_ffSkeletonKnockedLayer.path = NULL;
     if (g_ffLineLayer) g_ffLineLayer.path = NULL;
     if (g_ffHealthBgLayer) g_ffHealthBgLayer.path = NULL;
     if (g_ffHealthHighLayer) g_ffHealthHighLayer.path = NULL;
@@ -1440,6 +1456,7 @@ static void ds_hosted_apply_ff(void) {
     }
 
     bool drawBox = ds_ff_esp_box_enabled();
+    bool drawSkeleton = ds_ff_esp_skeleton_enabled();
     bool drawLine = ds_ff_esp_line_enabled();
     bool drawHealth = ds_ff_esp_health_enabled();
     bool drawNameDist = ds_ff_esp_name_dist_enabled();
@@ -1447,11 +1464,33 @@ static void ds_hosted_apply_ff(void) {
     CGMutablePathRef boxNormalPath = drawBox ? CGPathCreateMutable() : NULL;
     CGMutablePathRef boxKnockedPath = drawBox ? CGPathCreateMutable() : NULL;
     CGMutablePathRef boxBotPath = drawBox ? CGPathCreateMutable() : NULL;
+    CGMutablePathRef skelNormalPath = drawSkeleton ? CGPathCreateMutable() : NULL;
+    CGMutablePathRef skelKnockedPath = drawSkeleton ? CGPathCreateMutable() : NULL;
     CGMutablePathRef linePath = drawLine ? CGPathCreateMutable() : NULL;
     CGMutablePathRef hpBgPath = drawHealth ? CGPathCreateMutable() : NULL;
     CGMutablePathRef hpHighPath = drawHealth ? CGPathCreateMutable() : NULL;
     CGMutablePathRef hpMidPath = drawHealth ? CGPathCreateMutable() : NULL;
     CGMutablePathRef hpLowPath = drawHealth ? CGPathCreateMutable() : NULL;
+
+    static UIFont *s_nameFont = nil;
+    static UIFont *s_counterFont = nil;
+    static NSMutableParagraphStyle *s_centerStyle = nil;
+    static dispatch_once_t fontOnce;
+    dispatch_once(&fontOnce, ^{
+        s_nameFont = [UIFont systemFontOfSize:10.5 weight:UIFontWeightSemibold];
+        s_counterFont = [UIFont boldSystemFontOfSize:14.0];
+        s_centerStyle = [[NSMutableParagraphStyle alloc] init];
+        s_centerStyle.alignment = NSTextAlignmentCenter;
+        s_centerStyle.lineBreakMode = NSLineBreakByTruncatingTail;
+    });
+
+    static const int kSkelEdges[][2] = {
+        { 0,  1 }, { 1,  2 }, { 2,  3 }, // Head -> Neck -> Spine -> Pelvis
+        { 1,  4 }, { 4,  5 }, { 5,  6 }, // Neck -> LShoulder -> LElbow -> LHand
+        { 1,  7 }, { 7,  8 }, { 8,  9 }, // Neck -> RShoulder -> RElbow -> RHand
+        { 3, 10 }, {10, 11 }, {11, 12 }, // Pelvis -> LThigh -> LKnee -> LFoot
+        { 3, 13 }, {13, 14 }, {14, 15 }, // Pelvis -> RThigh -> RKnee -> RFoot
+    };
 
     int visibleCount = 0;
     for (int i = 0; i < count; i++) {
@@ -1483,6 +1522,36 @@ static void ds_hosted_apply_ff(void) {
             if (targetPath) CGPathAddRect(targetPath, NULL, boxRect);
         }
 
+        if (drawSkeleton && p.boneValidMask != 0) {
+            CGMutablePathRef skelPath = p.knocked ? skelKnockedPath : skelNormalPath;
+            if (skelPath) {
+                uint16_t mask = p.boneValidMask;
+                auto addBoneSeg = [&](int a, int b) {
+                    if ((mask & (1u << a)) && (mask & (1u << b))) {
+                        CGFloat ax = (CGFloat)p.boneU[a] * width;
+                        CGFloat ay = (CGFloat)p.boneV[a] * height;
+                        CGFloat bx = (CGFloat)p.boneU[b] * width;
+                        CGFloat by = (CGFloat)p.boneV[b] * height;
+                        CGPathMoveToPoint(skelPath, NULL, ax, ay);
+                        CGPathAddLineToPoint(skelPath, NULL, bx, by);
+                    }
+                };
+                for (size_t e = 0; e < sizeof(kSkelEdges) / sizeof(kSkelEdges[0]); e++) {
+                    addBoneSeg(kSkelEdges[e][0], kSkelEdges[e][1]);
+                }
+                // Fallbacks when Neck (1) or Spine (2) is absent
+                if (!(mask & (1u << 1))) {
+                    int upper = (mask & (1u << 2)) ? 2 : 3;
+                    addBoneSeg(0, upper);
+                    addBoneSeg(upper, 4);
+                    addBoneSeg(upper, 7);
+                }
+                if (!(mask & (1u << 2)) && (mask & (1u << 1))) {
+                    addBoneSeg(1, 3);
+                }
+            }
+        }
+
         if (drawLine && linePath) {
             CGPathMoveToPoint(linePath, NULL, width * 0.5, 0.0);
             CGPathAddLineToPoint(linePath, NULL, centerX, topY);
@@ -1506,14 +1575,25 @@ static void ds_hosted_apply_ff(void) {
         }
 
         if (drawNameDist && label) {
+            NSString *nameStr = [NSString stringWithUTF8String:p.name];
+            if (!nameStr || nameStr.length == 0) {
+                nameStr = p.isBot ? @"BOT" : @"Enemy";
+            }
             NSString *text = p.distance > 0.5f
-                ? [NSString stringWithFormat:@"%s [%.0fm]", p.name, p.distance]
-                : [NSString stringWithUTF8String:p.name];
-            label.string = text ?: @"";
-            label.foregroundColor = (p.knocked
+                ? [NSString stringWithFormat:@"%@ [%.0fm]", nameStr, p.distance]
+                : nameStr;
+            UIColor *textColor = p.knocked
                 ? UIColor.orangeColor
-                : (p.isBot ? UIColor.cyanColor : UIColor.whiteColor)).CGColor;
-            label.frame = CGRectMake(centerX - 65.0, topY - 15.0, 130.0, 14.0);
+                : (p.isBot ? UIColor.cyanColor : UIColor.whiteColor);
+            NSDictionary *attrs = @{
+                NSFontAttributeName: s_nameFont,
+                NSForegroundColorAttributeName: textColor,
+                NSStrokeColorAttributeName: [UIColor colorWithWhite:0.0 alpha:0.9],
+                NSStrokeWidthAttributeName: @(-2.5),
+                NSParagraphStyleAttributeName: s_centerStyle,
+            };
+            label.string = [[NSAttributedString alloc] initWithString:text attributes:attrs];
+            label.frame = CGRectMake(centerX - 80.0, topY - 17.0, 160.0, 16.0);
             if (label.hidden) label.hidden = NO;
         } else if (label && !label.hidden) {
             label.hidden = YES;
@@ -1529,6 +1609,8 @@ static void ds_hosted_apply_ff(void) {
     if (g_ffBoxNormalLayer) g_ffBoxNormalLayer.path = boxNormalPath;
     if (g_ffBoxKnockedLayer) g_ffBoxKnockedLayer.path = boxKnockedPath;
     if (g_ffBoxBotLayer) g_ffBoxBotLayer.path = boxBotPath;
+    if (g_ffSkeletonLayer) g_ffSkeletonLayer.path = skelNormalPath;
+    if (g_ffSkeletonKnockedLayer) g_ffSkeletonKnockedLayer.path = skelKnockedPath;
     if (g_ffLineLayer) g_ffLineLayer.path = linePath;
     if (g_ffHealthBgLayer) g_ffHealthBgLayer.path = hpBgPath;
     if (g_ffHealthHighLayer) g_ffHealthHighLayer.path = hpHighPath;
@@ -1538,6 +1620,8 @@ static void ds_hosted_apply_ff(void) {
     if (boxNormalPath) CGPathRelease(boxNormalPath);
     if (boxKnockedPath) CGPathRelease(boxKnockedPath);
     if (boxBotPath) CGPathRelease(boxBotPath);
+    if (skelNormalPath) CGPathRelease(skelNormalPath);
+    if (skelKnockedPath) CGPathRelease(skelKnockedPath);
     if (linePath) CGPathRelease(linePath);
     if (hpBgPath) CGPathRelease(hpBgPath);
     if (hpHighPath) CGPathRelease(hpHighPath);
@@ -1546,8 +1630,14 @@ static void ds_hosted_apply_ff(void) {
 
     if (g_ffCounterLabel) {
         if (visibleCount > 0) {
-            g_ffCounterLabel.string = [NSString stringWithFormat:@"%d", visibleCount];
-            g_ffCounterLabel.frame = CGRectMake(width * 0.5 - 24.0, 8.0, 48.0, 20.0);
+            NSString *cntStr = [NSString stringWithFormat:@"%d", visibleCount];
+            NSDictionary *cntAttrs = @{
+                NSFontAttributeName: s_counterFont,
+                NSForegroundColorAttributeName: [UIColor colorWithRed:1.0 green:0.25 blue:0.25 alpha:1.0],
+                NSParagraphStyleAttributeName: s_centerStyle,
+            };
+            g_ffCounterLabel.string = [[NSAttributedString alloc] initWithString:cntStr attributes:cntAttrs];
+            g_ffCounterLabel.frame = CGRectMake(width * 0.5 - 24.0, 8.0, 48.0, 22.0);
             if (g_ffCounterLabel.hidden) g_ffCounterLabel.hidden = NO;
         } else if (!g_ffCounterLabel.hidden) {
             g_ffCounterLabel.hidden = YES;
@@ -1735,6 +1825,16 @@ static unsigned ds_hosted_overlay_setup_on_main(void) {
     g_ffBoxBotLayer = ds_ff_make_shape_layer(
         UIColor.cyanColor.CGColor, NULL, 1.3, scale, noAnim);
 
+    g_ffSkeletonLayer = ds_ff_make_shape_layer(
+        [UIColor colorWithRed:1.0 green:0.95 blue:0.35 alpha:0.95].CGColor,
+        NULL, 1.3, scale, noAnim);
+    g_ffSkeletonLayer.lineCap = kCALineCapRound;
+    g_ffSkeletonLayer.lineJoin = kCALineJoinRound;
+    g_ffSkeletonKnockedLayer = ds_ff_make_shape_layer(
+        UIColor.orangeColor.CGColor, NULL, 1.3, scale, noAnim);
+    g_ffSkeletonKnockedLayer.lineCap = kCALineCapRound;
+    g_ffSkeletonKnockedLayer.lineJoin = kCALineJoinRound;
+
     g_ffHealthBgLayer = ds_ff_make_shape_layer(
         NULL, [UIColor colorWithWhite:0.0 alpha:0.65].CGColor, 0.0, scale, noAnim);
     g_ffHealthHighLayer = ds_ff_make_shape_layer(
@@ -1744,19 +1844,15 @@ static unsigned ds_hosted_overlay_setup_on_main(void) {
     g_ffHealthLowLayer = ds_ff_make_shape_layer(
         NULL, [UIColor colorWithRed:1.0 green:0.20 blue:0.20 alpha:1.0].CGColor, 0.0, scale, noAnim);
 
-    UIFont *nameFont = [UIFont systemFontOfSize:10.0 weight:UIFontWeightSemibold];
     for (int i = 0; i < kDSFFMaxPlayers; i++) {
         CATextLayer *label = [CATextLayer layer];
         label.actions = noAnim;
         label.contentsScale = scale;
         label.alignmentMode = kCAAlignmentCenter;
-        label.fontSize = 10.0;
-        label.font = (__bridge CFTypeRef)nameFont;
+        label.truncationMode = kCATruncationEnd;
+        label.fontSize = 10.5;
+        label.font = (__bridge CFTypeRef)@"HelveticaNeue-Medium";
         label.foregroundColor = UIColor.whiteColor.CGColor;
-        label.shadowColor = UIColor.blackColor.CGColor;
-        label.shadowOffset = CGSizeMake(0.0, 1.0);
-        label.shadowRadius = 1.0;
-        label.shadowOpacity = 0.9f;
         label.hidden = YES;
         [g_hostedLayer addSublayer:label];
         g_ffNameLabels[i] = label;
@@ -1767,8 +1863,7 @@ static unsigned ds_hosted_overlay_setup_on_main(void) {
     g_ffCounterLabel.contentsScale = scale;
     g_ffCounterLabel.alignmentMode = kCAAlignmentCenter;
     g_ffCounterLabel.fontSize = 14.0;
-    g_ffCounterLabel.font = (__bridge CFTypeRef)
-        [UIFont systemFontOfSize:14.0 weight:UIFontWeightBold];
+    g_ffCounterLabel.font = (__bridge CFTypeRef)@"HelveticaNeue-Bold";
     g_ffCounterLabel.foregroundColor = UIColor.redColor.CGColor;
     g_ffCounterLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55].CGColor;
     g_ffCounterLabel.cornerRadius = 6.0;
@@ -1937,6 +2032,8 @@ static void ds_hosted_overlay_stop(void) {
         g_ffBoxNormalLayer = nil;
         g_ffBoxKnockedLayer = nil;
         g_ffBoxBotLayer = nil;
+        g_ffSkeletonLayer = nil;
+        g_ffSkeletonKnockedLayer = nil;
         g_ffLineLayer = nil;
         g_ffHealthBgLayer = nil;
         g_ffHealthHighLayer = nil;
