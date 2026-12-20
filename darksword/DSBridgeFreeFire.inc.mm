@@ -65,12 +65,17 @@ static const uint64_t kDSFFEntityCachedTransformNodeDicOffset = 0x48ULL; // Dict
 static const uint64_t kDSFFEntityCachedTransformOffset = 0x58ULL;
 static const uint64_t kDSFFEntityPRIDataPoolOffset = 0x70ULL;
 static const uint64_t kDSFFPlayerIdStructOffset = 0x480ULL;
+static const uint64_t kDSFFPlayerMainCamTransformOffset = 0x460ULL;      // COW.GamePlay.Player.MainCameraTransform
 static const uint64_t kDSFFPlayerIdTeamIdSubOffset = 0x04ULL;
 static const uint64_t kDSFFPlayerNickNameOffset = 0x508ULL;
 static const uint64_t kDSFFPlayerOriginalNickNameOffset = 0x510ULL;
 static const uint64_t kDSFFPlayerIsClientBotOffset = 0x518ULL;
+static const uint64_t kDSFFPlayerAimRotPrimaryOffset = 0x5C8ULL;         // COW.GamePlay.Player.KPJBJIPPDEA (right after AimCount)
 static const uint64_t kDSFFPlayerActiveWeaponOffset = 0x678ULL;    // ActiveUISightingWeapon (LLKBKJNHFAO)
+static const uint64_t kDSFFPlayerAimRotBackingOffset = 0x68CULL;         // COW.GamePlay.Player.<FABFBCAOJLP>k__BackingField
 static const uint64_t kDSFFPlayerFallbackWeaponOffset = 0x1970ULL; // CEMHJOIHAHH (LLKBKJNHFAO)
+static const uint64_t kDSFFPlayerLastFireBtnDownTimeOffset = 0x19ECULL;  // COW.GamePlay.Player.LastFireBtnDownTime
+static const uint64_t kDSFFPlayerCurrentAimRotOffset = 0x1C94ULL;        // COW.GamePlay.Player.m_CurrentAimRotation
 static const uint64_t kDSFFWeaponItemIdOffset = 0x10ULL;           // DJKGFKKGLKK.HJPOPLNIOEA
 static const uint64_t kDSFFWeaponNameStrOffset = 0x18ULL;          // DJKGFKKGLKK.JANJDCFJMDH
 static const uint64_t kDSFFPlayerHeadNodeOffset = 0x718ULL;
@@ -110,6 +115,7 @@ static const uint32_t kDSFFPriCurHpIndex = 0;
 static const uint32_t kDSFFPriMaxHpIndex = 1;
 static const uint32_t kDSFFPriItemOnHandIndex = 4;
 static const uint32_t kDSFFPriStatusIndex = 11;
+static const uint32_t kDSFFPriFiringStatusIndex = 21;                    // ELEDMAJOCEG.EPRI_PLAYER_FIRING_STATUS
 static const uint32_t kDSFFPriFactionIdIndex = 34;
 static const uint32_t kDSFFPriTrainingZoneIndex = 37;
 static const uint32_t kDSFFPriHideIndex = 40;
@@ -158,6 +164,8 @@ static bool g_dsffCameraMatrixDetected = false;
 static int g_dsffCameraMissCount = 0;
 static uint64_t g_dsffMatchEpoch = 1;
 static uint64_t g_dsffLastMatchPtr = 0;
+static float g_dsffLastFireBtnDownTime = -1.0f;
+static CFAbsoluteTime g_dsffFirePulseUntil = 0.0;
 
 // Diagnostic status (written by bridge queue, read by menu on main thread)
 static os_unfair_lock g_dsffStatusLock = OS_UNFAIR_LOCK_INIT;
@@ -355,6 +363,8 @@ static void ds_ff_detach(bool targetAlive) {
     g_dsffCameraMatrixDetected = false;
     g_dsffCameraMatrixVerifiedWithLocal = false;
     g_dsffLastMatchPtr = 0;
+    g_dsffLastFireBtnDownTime = -1.0f;
+    g_dsffFirePulseUntil = 0.0;
     ds_ff_set_status("Waiting for Free Fire...");
 }
 
@@ -1205,7 +1215,9 @@ static void ds_ff_read_player_skeleton(uint64_t player,
     uint64_t rigHierarchy = 0;
     int32_t hipIndex = -1;
     if (!readAccess(primaryNodes[1], false, &rigHierarchy, &hipIndex)) {
-        return;
+        if (!readAccess(primaryNodes[0], false, &rigHierarchy, &hipIndex)) {
+            return;
+        }
     }
 
     uint64_t localTransforms = ds_ff_read_ptr(
@@ -1216,6 +1228,44 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         return;
     }
 
+    // Find the true Lowest Common Ancestor (Pelvis/Bip001 root) of Head and Hips.
+    // In Unity humanoid rigs, Hips (slot 1) can be a sibling/socket under Pelvis
+    // rather than a direct ancestor of Head/limbs; walking only to hipIndex caused
+    // every chain to fail and left only the head circle visible.
+    int32_t headIndex = -1;
+    uint64_t headHierCheck = 0;
+    if (!readAccess(primaryNodes[0], false, &headHierCheck, &headIndex) ||
+        headHierCheck != rigHierarchy) {
+        headIndex = -1;
+    }
+
+    int32_t rigRootIndex = hipIndex;
+    int32_t headAncestors[20] = {};
+    int headAncCount = 0;
+    if (headIndex >= 0) {
+        int32_t cur = headIndex;
+        for (int h = 0; h < 20 && cur >= 0 && cur < 100000; h++) {
+            headAncestors[headAncCount++] = cur;
+            int32_t next = ds_ff_read_i32(parentIndices + (uint64_t)cur * sizeof(int32_t), -1);
+            if (next == cur) break;
+            cur = next;
+        }
+        int32_t hcur = hipIndex;
+        bool foundLca = false;
+        for (int h = 0; h < 20 && hcur >= 0 && hcur < 100000 && !foundLca; h++) {
+            for (int k = 0; k < headAncCount; k++) {
+                if (headAncestors[k] == hcur) {
+                    rigRootIndex = hcur;
+                    foundLca = true;
+                    break;
+                }
+            }
+            int32_t next = ds_ff_read_i32(parentIndices + (uint64_t)hcur * sizeof(int32_t), -1);
+            if (next == hcur) break;
+            hcur = next;
+        }
+    }
+
     // Cache of resolved joint positions & screen projections for this player
     struct JointCache {
         int32_t tfIndex;
@@ -1224,14 +1274,14 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         bool valid;
         bool projected;
     };
-    JointCache joints[48] = {};
+    JointCache joints[96] = {};
     int jointCount = 0;
 
     auto getJoint = [&](int32_t tfIdx) -> const JointCache * {
         for (int k = 0; k < jointCount; k++) {
             if (joints[k].tfIndex == tfIdx) return &joints[k];
         }
-        if (jointCount >= 48) return NULL;
+        if (jointCount >= 96) return NULL;
         JointCache &j = joints[jointCount++];
         j.tfIndex = tfIdx;
         j.valid = ds_ff_read_hierarchy_pos(localTransforms, parentIndices, tfIdx, &j.pos);
@@ -1244,9 +1294,12 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         return &j;
     };
 
-    const JointCache *hipJoint = getJoint(hipIndex);
-    if (!hipJoint || !hipJoint->valid) return;
-    DSFFVec3 centerRef = hipJoint->pos;
+    const JointCache *rootJoint = getJoint(rigRootIndex);
+    if (!rootJoint || !rootJoint->valid) {
+        rootJoint = getJoint(hipIndex);
+    }
+    if (!rootJoint || !rootJoint->valid) return;
+    DSFFVec3 centerRef = rootJoint->pos;
 
     // Track deduplicated edges by (a, b) tfIndex pair
     struct EdgeKey { int32_t a, b; };
@@ -1268,7 +1321,7 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         float dy = ja->pos.y - jb->pos.y;
         float dz = ja->pos.z - jb->pos.z;
         float distSq = dx * dx + dy * dy + dz * dz;
-        if (distSq > (0.65f * 0.65f)) return; // reject abnormal jumps
+        if (distSq > (0.90f * 0.90f)) return; // reject abnormal jumps
 
         usedEdges[usedEdgeCount++] = { lo, hi };
         DSFFBoneSeg &seg = dst.boneSegs[dst.boneSegCount++];
@@ -1278,29 +1331,29 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         seg.v2 = jb->v;
     };
 
-    // Walk every cached body node up to hipIndex, keeping ALL real anatomical
-    // intermediate joints (Neck, Spine, Clavicles, Knees, Thighs)!
+    // Walk every cached body node up to rigRootIndex (up to 16 hops), keeping
+    // all real anatomical intermediate joints (Neck, Spine, Clavicles, Knees, Thighs).
     for (int i = 0; i < 20; i++) {
-        if (i == 1) continue; // skip Hips itself
         uint64_t hier = 0;
         int32_t startIdx = -1;
         if (!readAccess(primaryNodes[i], i == 13, &hier, &startIdx)) continue;
-        if (hier != rigHierarchy || startIdx == hipIndex) continue;
+        if (hier != rigHierarchy || startIdx == rigRootIndex) continue;
 
-        // Collect parent chain up to hipIndex
-        int32_t chain[10] = {};
+        int32_t chain[16] = {};
         int chainLen = 0;
         int32_t cur = startIdx;
-        bool reachedHip = false;
-        for (int hop = 0; hop < 10 && cur >= 0 && cur < 100000; hop++) {
+        bool reachedRoot = false;
+        for (int hop = 0; hop < 16 && cur >= 0 && cur < 100000; hop++) {
             chain[chainLen++] = cur;
-            if (cur == hipIndex) {
-                reachedHip = true;
+            if (cur == rigRootIndex || cur == hipIndex) {
+                reachedRoot = true;
                 break;
             }
-            cur = ds_ff_read_i32(parentIndices + (uint64_t)cur * sizeof(int32_t), -1);
+            int32_t next = ds_ff_read_i32(parentIndices + (uint64_t)cur * sizeof(int32_t), -1);
+            if (next == cur) break;
+            cur = next;
         }
-        if (!reachedHip || chainLen < 2) continue;
+        if (!reachedRoot || chainLen < 2) continue;
 
         // Reject weapon/attachment chains whose leaf is far from body
         const JointCache *leaf = getJoint(chain[0]);
@@ -1308,7 +1361,7 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         float ldx = leaf->pos.x - centerRef.x;
         float ldy = leaf->pos.y - centerRef.y;
         float ldz = leaf->pos.z - centerRef.z;
-        if (ldx * ldx + ldy * ldy + ldz * ldz > (1.35f * 1.35f)) continue;
+        if (ldx * ldx + ldy * ldy + ldz * ldz > (1.50f * 1.50f)) continue;
 
         // Connect consecutive non-degenerate joints along the chain
         int32_t prevKept = chain[0];
@@ -1317,17 +1370,23 @@ static void ds_ff_read_player_skeleton(uint64_t player,
             int32_t nextIdx = chain[c];
             const JointCache *nextJoint = getJoint(nextIdx);
             if (!nextJoint || !nextJoint->valid) continue;
-            // Collapse micro twist/helper joints (< 3cm) unless it's hipIndex
             float ddx = nextJoint->pos.x - prevJoint->pos.x;
             float ddy = nextJoint->pos.y - prevJoint->pos.y;
             float ddz = nextJoint->pos.z - prevJoint->pos.z;
-            if (nextIdx != hipIndex && (ddx * ddx + ddy * ddy + ddz * ddz) < (0.03f * 0.03f)) {
+            if (nextIdx != rigRootIndex && nextIdx != hipIndex &&
+                (ddx * ddx + ddy * ddy + ddz * ddz) < (0.03f * 0.03f)) {
                 continue;
             }
             addEdge(prevKept, nextIdx);
             prevKept = nextIdx;
             prevJoint = nextJoint;
         }
+    }
+
+    // Fallback: if no parent chain connected (e.g. non-standard skin/costume rig),
+    // connect Head -> Hips directly so the skeleton never collapses to a floating head circle.
+    if (dst.boneSegCount == 0 && headIndex >= 0 && hipIndex >= 0 && headIndex != hipIndex) {
+        addEdge(headIndex, hipIndex);
     }
     // Compute 3D-perspective-scaled head circle from Head bone (slot 0)
     {
@@ -1457,11 +1516,99 @@ static bool ds_ff_patch_hit_info(uint64_t hitInfo,
     return true;
 }
 
+static bool ds_ff_quat_is_unit(const DSFFVec4 &q) {
+    if (!isfinite(q.x) || !isfinite(q.y) || !isfinite(q.z) || !isfinite(q.w)) return false;
+    float magSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    return magSq > 0.90f && magSq < 1.10f;
+}
+
+// Unity left-handed Y-up Quaternion.LookRotation(forward, up={0,1,0})
+static bool ds_ff_look_rotation(const DSFFVec3 &dir, DSFFVec4 *outQuat) {
+    if (!outQuat || !ds_ff_vec3_finite(dir)) return false;
+    float len = sqrtf(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+    if (!isfinite(len) || len < 1e-4f) return false;
+    float fx = dir.x / len, fy = dir.y / len, fz = dir.z / len;
+
+    // right = normalize(cross((0, 1, 0), forward)) = normalize((fz, 0, -fx))
+    float rx = fz, ry = 0.0f, rz = -fx;
+    float rLen = sqrtf(rx * rx + rz * rz);
+    if (rLen < 1e-4f) {
+        rx = 1.0f; ry = 0.0f; rz = 0.0f;
+    } else {
+        rx /= rLen; rz /= rLen;
+    }
+
+    // orthoUp = cross(forward, right)
+    float ux = fy * rz - fz * ry;
+    float uy = fz * rx - fx * rz;
+    float uz = fx * ry - fy * rx;
+
+    float m00 = rx, m01 = ux, m02 = fx;
+    float m10 = ry, m11 = uy, m12 = fy;
+    float m20 = rz, m21 = uz, m22 = fz;
+
+    DSFFVec4 q = {};
+    float trace = m00 + m11 + m22;
+    if (trace > 0.0f) {
+        float s = sqrtf(trace + 1.0f) * 2.0f;
+        q.w = 0.25f * s;
+        q.x = (m21 - m12) / s;
+        q.y = (m02 - m20) / s;
+        q.z = (m10 - m01) / s;
+    } else if (m00 > m11 && m00 > m22) {
+        float s = sqrtf(1.0f + m00 - m11 - m22) * 2.0f;
+        q.w = (m21 - m12) / s;
+        q.x = 0.25f * s;
+        q.y = (m01 + m10) / s;
+        q.z = (m02 + m20) / s;
+    } else if (m11 > m22) {
+        float s = sqrtf(1.0f + m11 - m00 - m22) * 2.0f;
+        q.w = (m02 - m20) / s;
+        q.x = (m01 + m10) / s;
+        q.y = 0.25f * s;
+        q.z = (m12 + m21) / s;
+    } else {
+        float s = sqrtf(1.0f + m22 - m00 - m11) * 2.0f;
+        q.w = (m10 - m01) / s;
+        q.x = (m02 + m20) / s;
+        q.y = (m12 + m21) / s;
+        q.z = 0.25f * s;
+    }
+    if (!ds_ff_quat_is_unit(q)) return false;
+    *outQuat = q;
+    return true;
+}
+
+static bool ds_ff_is_local_firing(uint64_t localPlayer, uint64_t localPri) {
+    if (!ds_ff_valid(localPlayer)) return false;
+    bool firing = false;
+    if (ds_ff_valid(localPri)) {
+        int32_t fStatus = 0;
+        if (ds_ff_read_pri_i32(localPri, kDSFFPriFiringStatusIndex, &fStatus) && fStatus != 0) {
+            firing = true;
+        }
+    }
+    float btnTime = 0.0f;
+    if (ds_ff_read(localPlayer + kDSFFPlayerLastFireBtnDownTimeOffset, &btnTime, sizeof(btnTime)) &&
+        isfinite(btnTime) && btnTime > 0.0f) {
+        if (g_dsffLastFireBtnDownTime > 0.0f && fabsf(btnTime - g_dsffLastFireBtnDownTime) > 1e-4f) {
+            g_dsffFirePulseUntil = CFAbsoluteTimeGetCurrent() + 0.22;
+        }
+        g_dsffLastFireBtnDownTime = btnTime;
+    }
+    if (CFAbsoluteTimeGetCurrent() < g_dsffFirePulseUntil) {
+        firing = true;
+    }
+    return firing;
+}
+
 static bool ds_ff_apply_silent_aim(uint64_t localPlayer,
+                                   const DSFFVec3 &camOrigin,
                                    const DSFFVec3 &localOrigin,
                                    uint64_t targetEntity,
                                    uint64_t targetCollider,
-                                   const DSFFVec3 &targetHeadPos) {
+                                   const DSFFVec3 &targetHeadPos,
+                                   bool isFiring) {
     if (!ds_ff_valid(localPlayer) || !ds_ff_valid(targetEntity)) return false;
     if (!ds_ff_vec3_finite(targetHeadPos)) return false;
 
@@ -1479,6 +1626,35 @@ static bool ds_ff_apply_silent_aim(uint64_t localPlayer,
         ds_ff_write(localPlayer + kDSFFPlayerLastAimTargetOffset, &targetEntity, sizeof(targetEntity));
         uint8_t adjusted = 0;
         ds_ff_write(localPlayer + kDSFFPlayerLastAimAdjustedOffset, &adjusted, sizeof(adjusted));
+    }
+
+    // While actively firing, redirect LocalPlayer's AimRotation quaternions so
+    // Free Fire's own Physics.Raycast in UpdateAiming/StartFiring hits the enemy
+    // head natively without pulling the camera when not firing.
+    if (isFiring) {
+        DSFFVec3 aimOrigin = ds_ff_vec3_finite(camOrigin) ? camOrigin : localOrigin;
+        DSFFVec3 dir = {
+            targetHeadPos.x - aimOrigin.x,
+            targetHeadPos.y - aimOrigin.y,
+            targetHeadPos.z - aimOrigin.z
+        };
+        DSFFVec4 aimQuat = {};
+        if (ds_ff_look_rotation(dir, &aimQuat)) {
+            const uint64_t quatOffsets[3] = {
+                kDSFFPlayerAimRotPrimaryOffset,
+                kDSFFPlayerAimRotBackingOffset,
+                kDSFFPlayerCurrentAimRotOffset,
+            };
+            for (int i = 0; i < 3; i++) {
+                DSFFVec4 curQ = {};
+                if (ds_ff_read(localPlayer + quatOffsets[i], &curQ, sizeof(curQ)) &&
+                    ds_ff_quat_is_unit(curQ)) {
+                    if (ds_ff_write(localPlayer + quatOffsets[i], &aimQuat, sizeof(aimQuat))) {
+                        patched = true;
+                    }
+                }
+            }
+        }
     }
     return patched;
 }
@@ -1958,9 +2134,21 @@ static void ds_ff_tick(void) {
     }
 
     bool silentLocked = false;
-    if (wantSilent && ds_ff_valid(bestSilentEntity) && ds_ff_valid(localPlayer)) {
-        silentLocked = ds_ff_apply_silent_aim(
-            localPlayer, localOrigin, bestSilentEntity, bestSilentCollider, bestSilentHead);
+    bool localFiring = false;
+    if (wantSilent && ds_ff_valid(localPlayer)) {
+        uint64_t localPriForFire = ds_ff_read_ptr(localPlayer + kDSFFEntityPRIDataPoolOffset);
+        localFiring = ds_ff_is_local_firing(localPlayer, localPriForFire);
+        if (ds_ff_valid(bestSilentEntity)) {
+            DSFFVec3 camOrigin = localOrigin;
+            uint64_t mainCamTf = ds_ff_read_ptr(localPlayer + kDSFFPlayerMainCamTransformOffset);
+            DSFFVec3 camPos = {};
+            if (ds_ff_read_transform_pos(mainCamTf, &camPos) && ds_ff_vec3_finite(camPos)) {
+                camOrigin = camPos;
+            }
+            silentLocked = ds_ff_apply_silent_aim(
+                localPlayer, camOrigin, localOrigin,
+                bestSilentEntity, bestSilentCollider, bestSilentHead, localFiring);
+        }
     }
 
     int maxSkelSegs = 0;
@@ -1969,10 +2157,15 @@ static void ds_ff_tick(void) {
     }
     char mgName[16] = {};
     ds_ff_read_il2cpp_class_name(matchGame, mgName, sizeof(mgName));
-    ds_ff_set_status("PID:%u %s T:%d V:%d S:%s",
+    const char *silentTag = "OFF";
+    if (wantSilent) {
+        if (silentLocked && localFiring) silentTag = "FIRE";
+        else if (silentLocked) silentTag = "LOCK";
+        else silentTag = "ON";
+    }
+    ds_ff_set_status("PID:%u %s T:%d V:%d B:%d S:%s",
                      g_dsffPid, mgName[0] ? mgName : "MG",
-                     totalLiveEnemies, nextCount,
-                     wantSilent ? (silentLocked ? "LOCK" : "ON") : "OFF");
+                     totalLiveEnemies, nextCount, maxSkelSegs, silentTag);
 
     os_unfair_lock_lock(&g_dsffSnapshotLock);
     g_dsffProjectedPlayerCount = nextCount;
