@@ -1101,6 +1101,10 @@ static void ds_ff_read_player_skeleton(uint64_t player,
                                        const DSFFVec3 &rootPos,
                                        DSFFProjectedPlayer &dst) {
     dst.boneSegCount = 0;
+    dst.hasSkelHead = false;
+    dst.skelHeadU = 0.0f;
+    dst.skelHeadV = 0.0f;
+    dst.skelHeadR = 0.0f;
 
     // Player + 0x718..0x7B0: 20 pointers (index 0 = Head, index 1 = Hips, index 13 = direct Transform)
     uint64_t primaryNodes[20] = {};
@@ -1257,6 +1261,27 @@ static void ds_ff_read_player_skeleton(uint64_t player,
             addEdge(prevKept, nextIdx);
             prevKept = nextIdx;
             prevJoint = nextJoint;
+        }
+    }
+    // Compute 3D-perspective-scaled head circle from Head bone (slot 0)
+    {
+        uint64_t headHier = 0;
+        int32_t headIdx = -1;
+        if (readAccess(primaryNodes[0], false, &headHier, &headIdx) && headHier == rigHierarchy) {
+            const JointCache *hj = getJoint(headIdx);
+            if (hj && hj->valid) {
+                DSFFVec3 headCenter = { hj->pos.x, hj->pos.y + 0.09f, hj->pos.z };
+                DSFFVec3 headTop = { hj->pos.x, hj->pos.y + 0.22f, hj->pos.z };
+                float cu = 0.0f, cv = 0.0f, tu = 0.0f, tv = 0.0f;
+                if (ds_ff_project_world_to_screen(vp, headCenter, &cu, &cv) &&
+                    ds_ff_project_world_to_screen(vp, headTop, &tu, &tv) &&
+                    cu >= -0.25f && cu <= 1.25f && cv >= -0.25f && cv <= 1.25f) {
+                    dst.hasSkelHead = true;
+                    dst.skelHeadU = cu;
+                    dst.skelHeadV = cv;
+                    dst.skelHeadR = fabsf(cv - tv);
+                }
+            }
         }
     }
     (void)rootPos;
@@ -1576,6 +1601,7 @@ static void ds_ff_tick(void) {
         dst.knocked = knocked;
         dst.isBot = isBot;
         dst.visible = true;
+        dst.hasSkelHead = false;
         dst.boneSegCount = 0;
 
         if (wantSkeleton) {
@@ -1650,6 +1676,7 @@ static void ds_ff_tick(void) {
         dst.knocked = false;
         dst.isBot = true;
         dst.visible = true;
+        dst.hasSkelHead = false;
         dst.boneSegCount = 0;
 
         uint64_t namePtr = ds_ff_read_ptr(pawn + kDSFFAIPawnNickNameOffset);

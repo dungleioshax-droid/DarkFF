@@ -890,6 +890,10 @@ typedef struct {
     bool knocked;
     bool isBot;
     bool visible;
+    bool hasSkelHead;
+    float skelHeadU;
+    float skelHeadV;
+    float skelHeadR;
     int boneSegCount;
     DSFFBoneSeg boneSegs[kDSFFMaxBoneSegments];
     char name[96];

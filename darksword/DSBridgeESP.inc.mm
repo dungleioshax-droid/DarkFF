@@ -1516,7 +1516,7 @@ static void ds_hosted_apply_ff(void) {
             if (targetPath) CGPathAddRect(targetPath, NULL, boxRect);
         }
 
-        if (drawSkeleton && p.boneSegCount > 0) {
+        if (drawSkeleton && (p.boneSegCount > 0 || p.hasSkelHead)) {
             CGMutablePathRef skelPath = p.knocked ? skelKnockedPath : skelNormalPath;
             if (skelPath) {
                 int segs = MIN(p.boneSegCount, kDSFFMaxBoneSegments);
@@ -1526,6 +1526,13 @@ static void ds_hosted_apply_ff(void) {
                                       (CGFloat)seg.u1 * width, (CGFloat)seg.v1 * height);
                     CGPathAddLineToPoint(skelPath, NULL,
                                          (CGFloat)seg.u2 * width, (CGFloat)seg.v2 * height);
+                }
+                if (p.hasSkelHead) {
+                    CGFloat hx = (CGFloat)p.skelHeadU * width;
+                    CGFloat hy = (CGFloat)p.skelHeadV * height;
+                    CGFloat hr = MIN(MAX((CGFloat)p.skelHeadR * height, 2.5), 26.0);
+                    CGPathAddEllipseInRect(skelPath, NULL,
+                                           CGRectMake(hx - hr, hy - hr, hr * 2.0, hr * 2.0));
                 }
             }
         }
