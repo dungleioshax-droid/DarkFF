@@ -42,29 +42,43 @@ static float ds_ff_aim_fov_points(void) {
     float v = g_dsAimFovPoints.load(std::memory_order_acquire);
     return (v >= 40.0f && v <= 600.0f && isfinite(v)) ? v : 160.0f;
 }
+// Channel creation, bridge-queue confined (same queue/thread discipline
+// as ds_finish_enable). Guarded so setter + ensure retries coalesce.
+static std::atomic<bool> g_dsAimCreating(false);
+static void ds_aim_request_channel_creation(void) {
+    if (g_dsAimCreating.exchange(true, std::memory_order_acq_rel)) return;
+    dispatch_async(ds_bridge_queue(), ^{
+        @autoreleasepool {
+            if (g_hudActive.load(std::memory_order_acquire) &&
+                !(g_springBoard && g_springBoard.trojanMem &&
+                  g_springBoard.pid > 1 &&
+                  (!g_hostedSBPid || g_springBoard.pid == g_hostedSBPid))) {
+                // Stale/dead channel: drop WITHOUT destroyRemoteCall (its
+                // restore writes would target a dead SpringBoard).
+                g_springBoard = nil;
+                ds_reset_remote_symbol_cache();
+                RemoteCall *proc = [[RemoteCall alloc]
+                    initWithProcess:@"SpringBoard" useMigFilterBypass:NO];
+                if (proc && proc.trojanMem && proc.pid > 1) {
+                    g_springBoard = proc;
+                    g_hostedSBPid = proc.pid;
+                } else if (proc) {
+                    @try { [proc destroyRemoteCall]; } @catch (__unused NSException *e) {}
+                }
+            }
+            g_dsAimCreating.store(false, std::memory_order_release);
+        }
+    });
+}
+
 static void ds_ff_aim_set_enabled(bool v) {
     bool was = g_dsAimEnabled.exchange(v, std::memory_order_acq_rel);
     if (!v || was) return;
     // false -> true: re-arm the breaker and make sure the bridge-owned
-    // SpringBoard channel exists. Creation happens on ds_bridge_queue(),
-    // the same serial queue that owns g_springBoard in ds_finish_enable —
-    // never from the aim/display thread, never a second channel.
+    // SpringBoard channel exists (creation on ds_bridge_queue).
     g_dsAimFault.store(false, std::memory_order_release);
     g_dsAimNextRetryAt.store(0.0, std::memory_order_release);
-    dispatch_async(ds_bridge_queue(), ^{
-        if (g_springBoard && g_springBoard.trojanMem && g_springBoard.pid > 1 &&
-            (!g_hostedSBPid || g_springBoard.pid == g_hostedSBPid)) return;
-        // Stale/dead channel: drop WITHOUT destroyRemoteCall (its restore
-        // writes would target a dead SpringBoard), same as ds_finish_enable.
-        g_springBoard = nil;
-        ds_reset_remote_symbol_cache();
-        RemoteCall *proc = [[RemoteCall alloc] initWithProcess:@"SpringBoard"
-                                 useMigFilterBypass:NO];
-        if (proc && proc.trojanMem && proc.pid > 1) {
-            g_springBoard = proc;
-            g_hostedSBPid = proc.pid;
-        }
-    });
+    ds_aim_request_channel_creation();
 }
 static void ds_ff_aim_set_ignore_knocked(bool v) {
     g_dsAimIgnoreKnocked.store(v, std::memory_order_release);
@@ -85,7 +99,10 @@ static void ds_ff_aim_set_speed(float v) {
 }
 
 // Live diagnostics for the menu status line (lock-free).
-static std::atomic<int32_t> g_dsAimDbgChannel(0); // -1 fail, 0 idle, 1 ready
+// 1 = ready, 0 = idle, -stage = failed at stage:
+// 1 nochannel 2 mmapCode 3 mmapData 4 write 5 mprotect 6 client
+// 7 handFactory 8 fingerFactory
+static std::atomic<int32_t> g_dsAimDbgChannel(0);
 static std::atomic<int32_t> g_dsAimDbgFinger(0);
 static std::atomic<uint64_t> g_dsAimDbgTarget(0);
 static std::atomic<int32_t> g_dsAimDbgHidCount(0);
@@ -96,9 +113,12 @@ static void ds_ff_aim_debug_state(char *outBuf, size_t outCap) {
     int32_t finger = g_dsAimDbgFinger.load(std::memory_order_acquire);
     uint64_t target = g_dsAimDbgTarget.load(std::memory_order_acquire);
     int32_t hid = g_dsAimDbgHidCount.load(std::memory_order_acquire);
+    char chBuf[16];
+    if (channel > 0) snprintf(chBuf, sizeof(chBuf), "ok");
+    else if (channel < 0) snprintf(chBuf, sizeof(chBuf), "f%d", -channel);
+    else snprintf(chBuf, sizeof(chBuf), "idle");
     snprintf(outBuf, outCap, "AIM CH:%s F:%d T:%d HID:%d",
-             channel > 0 ? "ok" : (channel < 0 ? "fail" : "idle"),
-             finger, target ? 1 : 0, hid);
+             chBuf, finger, target ? 1 : 0, hid);
 }
 
 static void ds_ff_aim_load_defaults_once(void) {
@@ -233,9 +253,9 @@ static void ds_aim_reset_channel_cache(void) {
     g_dsAimSBClient = 0;
 }
 
-static BOOL ds_aim_fail(CFAbsoluteTime now) {
+static BOOL ds_aim_fail(CFAbsoluteTime now, int32_t stage) {
     ds_aim_reset_channel_cache();
-    g_dsAimDbgChannel.store(-1, std::memory_order_release);
+    g_dsAimDbgChannel.store(-stage, std::memory_order_release);
     g_dsAimNextRetryAt.store(now + 5.0, std::memory_order_release);
     return NO;
 }
@@ -252,6 +272,7 @@ static BOOL ds_aim_ensure_channel(void) {
         // off/on creates the channel on the bridge queue (see setter).
         g_dsAimDbgChannel.store(-1, std::memory_order_release);
         g_dsAimNextRetryAt.store(now + 5.0, std::memory_order_release);
+        ds_aim_request_channel_creation();
         return NO;
     }
     if (g_dsAimProc == proc && g_dsAimProcPid == proc.pid && g_dsAimSBClient) {
@@ -267,10 +288,10 @@ static BOOL ds_aim_ensure_channel(void) {
     const uint64_t mapFlags = (uint64_t)(MAP_PRIVATE | MAP_ANON);
     uint64_t codePage = DSRemoteArbCallWithTimeout(5, proc, mmap,
         (uint64_t)0, (uint64_t)0x1000, rwProt, mapFlags, (uint64_t)-1, (uint64_t)0);
-    if (!codePage || codePage == UINT64_MAX) return ds_aim_fail(now);
+    if (!codePage || codePage == UINT64_MAX) return ds_aim_fail(now, 2);
     uint64_t dataPage = DSRemoteArbCallWithTimeout(5, proc, mmap,
         (uint64_t)0, (uint64_t)0x1000, rwProt, mapFlags, (uint64_t)-1, (uint64_t)0);
-    if (!dataPage || dataPage == UINT64_MAX) return ds_aim_fail(now);
+    if (!dataPage || dataPage == UINT64_MAX) return ds_aim_fail(now, 3);
 
     // Gadget: ldr d0..d9 <- [x0,#64..]; stack args <- [x0,#152/160];
     // ldr x1..x7 <- [x0,#8..56]; ldr x16,[x0,#144]; ldr x0,[x0]; br x16
@@ -289,25 +310,36 @@ static BOOL ds_aim_ensure_channel(void) {
     insns[n++] = 0xF9400000u | ((144 / 8) << 10) | 16u;              // ldr x16,[x0,#144]
     insns[n++] = 0xF9400000u;                                        // ldr x0,[x0]
     insns[n++] = 0xD61F0220u;                                        // br x16
-    if (![proc remote_write:codePage from:insns size:sizeof(insns)]) return ds_aim_fail(now);
+    if (![proc remote_write:codePage from:insns size:sizeof(insns)]) return ds_aim_fail(now, 4);
     uint64_t protRet = DSRemoteArbCallWithTimeout(5, proc, mprotect,
         codePage, (uint64_t)0x1000, (uint64_t)(PROT_READ | PROT_EXEC));
-    if (protRet != 0) return ds_aim_fail(now);
+    if (protRet != 0) {
+        // W^X refused RW->RX: try an RX anonymous mapping directly, then
+        // write the gadget through the kernel write path.
+        const uint64_t rxProt = (uint64_t)(PROT_READ | PROT_EXEC);
+        uint64_t rxPage = DSRemoteArbCallWithTimeout(5, proc, mmap,
+            (uint64_t)0, (uint64_t)0x1000, rxProt, mapFlags, (uint64_t)-1, (uint64_t)0);
+        if (!rxPage || rxPage == UINT64_MAX ||
+            ![proc remote_write:rxPage from:insns size:sizeof(insns)]) {
+            return ds_aim_fail(now, 5);
+        }
+        codePage = rxPage;
+    }
     g_dsAimGadgetPage = codePage;
     g_dsAimDataPage = dataPage;
 
     uint64_t client = DSRemoteArbCallWithTimeout(5, proc,
         IOHIDEventSystemClientCreate, (uint64_t)0);
-    if (!client) return ds_aim_fail(now);
+    if (!client) return ds_aim_fail(now, 6);
     g_dsAimSBClient = client;
     g_dsAimDbgChannel.store(1, std::memory_order_release);
     return YES;
 }
 
-static void ds_aim_trip_breaker(void) {
+static void ds_aim_trip_breaker(int32_t stage) {
     g_dsAimFault.store(true, std::memory_order_release);
     ds_aim_reset_channel_cache();
-    g_dsAimDbgChannel.store(-1, std::memory_order_release);
+    g_dsAimDbgChannel.store(-stage, std::memory_order_release);
     g_dsAimNextRetryAt.store(CFAbsoluteTimeGetCurrent() + 5.0,
                              std::memory_order_release);
 }
@@ -368,7 +400,7 @@ static void ds_aim_remote_dispatch(DSAimTouchPhase phase, double x, double y) {
     if (!hand) {
         // First failure trips the breaker: stop touching SpringBoard until
         // aim is toggled off/on. (Ended already bypassed above once.)
-        ds_aim_trip_breaker();
+        ds_aim_trip_breaker(7);
         return;
     }
     DSRemoteArbCallWithTimeout(2, proc, IOHIDEventSetIntegerValue,
@@ -384,7 +416,7 @@ static void ds_aim_remote_dispatch(DSAimTouchPhase phase, double x, double y) {
         // Finger factory failed: release the hand we already created, trip
         // the breaker, and stop. Never dispatch a finger-less hand event.
         DSRemoteArbCallWithTimeout(2, proc, CFRelease, hand);
-        ds_aim_trip_breaker();
+        ds_aim_trip_breaker(8);
         return;
     }
     if (finger) {
