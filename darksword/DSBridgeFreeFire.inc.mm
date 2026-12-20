@@ -59,6 +59,14 @@ static const uint64_t kDSFFPlayerOriginalNickNameOffset = 0x510ULL;
 static const uint64_t kDSFFPlayerIsClientBotOffset = 0x518ULL;
 static const uint64_t kDSFFPlayerHeadNodeOffset = 0x718ULL;
 static const uint64_t kDSFFPlayerHipNodeOffset = 0x720ULL;
+static const uint64_t kDSFFPlayerVisibleMaskObjOffset = 0xB68ULL; // BitArrayBoolean BCPEOONICPE
+// EIJPMNHLIFK (Online Training MatchGame) & BCNDIAAEEGK (Offline Training MatchGame)
+static const uint64_t kDSFFTrainingOnlineQueue1Offset = 0x4C8ULL; // Queue<Player_TrainingHumanTarget>
+static const uint64_t kDSFFTrainingOnlineQueue2Offset = 0x4D0ULL; // Queue<Player_TrainingHumanTarget>
+static const uint64_t kDSFFTrainingOnlineStandListOffset = 0x4D8ULL; // List<Player_TrainingHumanTarget_Stand>
+static const uint64_t kDSFFTrainingOfflineQueue1Offset = 0x2A0ULL;
+static const uint64_t kDSFFTrainingOfflineQueue2Offset = 0x2A8ULL;
+static const uint64_t kDSFFTrainingOfflineStandListOffset = 0x2B0ULL;
 // GCommon.ReplicationDataPool / ReplicationDataPoolUnsafe
 static const uint64_t kDSFFDataPoolDatasOffset = 0x10ULL;
 static const uint64_t kDSFFDataPoolMaxVarCountOffset = 0x18ULL;
@@ -68,6 +76,8 @@ static const uint32_t kDSFFPriCurHpIndex = 0;
 static const uint32_t kDSFFPriMaxHpIndex = 1;
 static const uint32_t kDSFFPriStatusIndex = 11;
 static const uint32_t kDSFFPriFactionIdIndex = 34;
+static const uint32_t kDSFFPriTrainingZoneIndex = 37;
+static const uint32_t kDSFFPriHideIndex = 40;
 static const uint32_t kDSFFPriIsKnockDownIndex = 265;
 // Unity native Transform internals (iOS arm64)
 static const uint64_t kDSFFNativeTransformAccessOffset = 0x38ULL;
@@ -907,6 +917,72 @@ static int ds_ff_collect_players_from_list(uint64_t listPtr, uint64_t outPlayers
     return found;
 }
 
+static void ds_ff_read_il2cpp_class_name(uint64_t objPtr, char *outName, size_t outCap) {
+    if (!outName || outCap == 0) return;
+    outName[0] = '\0';
+    if (!ds_ff_valid(objPtr)) return;
+    uint64_t klass = ds_ff_read_ptr(objPtr);
+    if (!ds_ff_valid(klass)) return;
+    uint64_t namePtr = ds_ff_read_ptr(klass + 0x10ULL); // Il2CppClass_1.name
+    if (!ds_ff_valid(namePtr)) return;
+    if (!ds_ff_read(namePtr, outName, outCap - 1)) {
+        outName[0] = '\0';
+        return;
+    }
+    outName[outCap - 1] = '\0';
+}
+
+static int ds_ff_collect_players_from_queue(uint64_t queuePtr, uint64_t outPlayers[kDSFFMaxPlayers]) {
+    if (!ds_ff_valid(queuePtr)) return 0;
+    // System.Collections.Generic.Queue<T>: _array (+0x10), _head (+0x18), _tail (+0x1C), _size (+0x20)
+    uint64_t arrPtr = ds_ff_read_ptr(queuePtr + 0x10ULL);
+    int32_t head = ds_ff_read_i32(queuePtr + 0x18ULL, 0);
+    int32_t size = ds_ff_read_i32(queuePtr + 0x20ULL, 0);
+    if (!ds_ff_valid(arrPtr) || size <= 0 || size > 128) return 0;
+
+    uint64_t arrLen = ds_ff_read_ptr(arrPtr + kDSFFArrayLengthOffset);
+    if (arrLen == 0 || arrLen > 256 || head < 0 || (uint64_t)head >= arrLen) return 0;
+
+    int found = 0;
+    for (int i = 0; i < size && found < kDSFFMaxPlayers; i++) {
+        uint64_t idx = ((uint64_t)head + (uint64_t)i) % arrLen;
+        uint64_t playerPtr = ds_ff_read_ptr(arrPtr + kDSFFArrayDataOffset + idx * sizeof(uint64_t));
+        if (!ds_ff_valid(playerPtr) || (playerPtr & 0x7ULL)) continue;
+        outPlayers[found++] = playerPtr;
+    }
+    return found;
+}
+
+static void ds_ff_merge_unique_players(uint64_t dst[kDSFFMaxPlayers], int *dstCount,
+                                       const uint64_t *src, int srcCount) {
+    if (!dst || !dstCount || !src || srcCount <= 0) return;
+    for (int i = 0; i < srcCount && *dstCount < kDSFFMaxPlayers; i++) {
+        uint64_t p = src[i];
+        if (!ds_ff_valid(p)) continue;
+        bool dup = false;
+        for (int j = 0; j < *dstCount; j++) {
+            if (dst[j] == p) { dup = true; break; }
+        }
+        if (!dup) dst[(*dstCount)++] = p;
+    }
+}
+
+// Check Player.BCPEOONICPE (BitArrayBoolean at +0xB68):
+// m_Value (+0x10), m_InitialValue (+0x14), m_Mode (+0x18: 0=AND_TRUE, 1=OR_TRUE).
+// Only check ALIVE(32) | ZoneChange(512) | LEAVING(131072) so enemies behind
+// walls (CAMERA/DynamicPVS) still show, while dead/other-zone/leaving ghosts are hidden.
+static bool ds_ff_player_is_hidden_by_vis_mask(uint64_t player) {
+    uint64_t visObj = ds_ff_read_ptr(player + kDSFFPlayerVisibleMaskObjOffset);
+    if (!ds_ff_valid(visObj)) return false;
+    uint32_t bits = ds_ff_read_u32(visObj + 0x10ULL, 0xFFFFFFFFu);
+    int32_t mode = ds_ff_read_i32(visObj + 0x18ULL, -1);
+    static const uint32_t kRequiredVisBits = 32u | 512u | 131072u;
+    if (mode == 0) {
+        return (bits & kRequiredVisBits) != kRequiredVisBits;
+    }
+    return false;
+}
+
 // Collect all teammate Player* pointers from Match.KAEFOOJEJLP (Dictionary<byte, MatchTeam>)
 static int ds_ff_collect_local_teammates(uint64_t match, uint64_t localPlayer,
                                          uint64_t outTeammates[32]) {
@@ -1147,9 +1223,10 @@ static void ds_ff_tick(void) {
         g_dsffCameraMatrixVerifiedWithLocal = false;
     }
 
-    // 3. LocalPlayer, LocalTeam mates, LocalFactionId, and LocalPosition
+    // 3. LocalPlayer, LocalTeam mates, LocalFactionId, LocalTrainingZone, and LocalPosition
     uint64_t localPlayer = ds_ff_read_ptr(match + kDSFFMatchLocalPlayerOffset);
     int32_t localFactionId = -1;
+    int32_t localTrainingZone = -1;
     DSFFVec3 localPos = {};
     bool hasLocalPos = false;
     uint64_t teammatePtrs[32] = {};
@@ -1160,6 +1237,10 @@ static void ds_ff_tick(void) {
             int32_t fVal = -1;
             if (ds_ff_read_pri_i32(localPri, kDSFFPriFactionIdIndex, &fVal) && fVal > 0) {
                 localFactionId = fVal;
+            }
+            int32_t tzVal = -1;
+            if (ds_ff_read_pri_i32(localPri, kDSFFPriTrainingZoneIndex, &tzVal) && tzVal > 0) {
+                localTrainingZone = tzVal;
             }
         }
         uint64_t localTransform = ds_ff_read_ptr(
@@ -1189,7 +1270,7 @@ static void ds_ff_tick(void) {
         return;
     }
 
-    // 5. Collect players (try MIFJEJHFJHE byte dict, then DEPGPMJOCKH ID dict, then HLHCOMMNLML list)
+    // 5. Collect players (merge byte dict, ID dict, player list + Training Ground dummies)
     uint64_t rawPlayers[kDSFFMaxPlayers] = {};
     int rawCount = ds_ff_collect_players_from_byte_dict(
         ds_ff_read_ptr(match + kDSFFMatchPlayersByByteDictOffset), rawPlayers);
@@ -1202,6 +1283,36 @@ static void ds_ff_tick(void) {
             ds_ff_read_ptr(match + kDSFFMatchPlayerListOffset), rawPlayers);
     }
 
+    // Collect Training Ground shooting-range dummies (Player_TrainingHumanTarget / _Stand)
+    uint64_t dummyPlayers[kDSFFMaxPlayers] = {};
+    int dummyCount = 0;
+    char mgClassName[32] = {};
+    ds_ff_read_il2cpp_class_name(matchGame, mgClassName, sizeof(mgClassName));
+    if (strcmp(mgClassName, "EIJPMNHLIFK") == 0) {
+        uint64_t tmp[kDSFFMaxPlayers] = {};
+        int n = ds_ff_collect_players_from_list(
+            ds_ff_read_ptr(matchGame + kDSFFTrainingOnlineStandListOffset), tmp);
+        ds_ff_merge_unique_players(dummyPlayers, &dummyCount, tmp, n);
+        n = ds_ff_collect_players_from_queue(
+            ds_ff_read_ptr(matchGame + kDSFFTrainingOnlineQueue1Offset), tmp);
+        ds_ff_merge_unique_players(dummyPlayers, &dummyCount, tmp, n);
+        n = ds_ff_collect_players_from_queue(
+            ds_ff_read_ptr(matchGame + kDSFFTrainingOnlineQueue2Offset), tmp);
+        ds_ff_merge_unique_players(dummyPlayers, &dummyCount, tmp, n);
+    } else if (strcmp(mgClassName, "BCNDIAAEEGK") == 0) {
+        uint64_t tmp[kDSFFMaxPlayers] = {};
+        int n = ds_ff_collect_players_from_list(
+            ds_ff_read_ptr(matchGame + kDSFFTrainingOfflineStandListOffset), tmp);
+        ds_ff_merge_unique_players(dummyPlayers, &dummyCount, tmp, n);
+        n = ds_ff_collect_players_from_queue(
+            ds_ff_read_ptr(matchGame + kDSFFTrainingOfflineQueue1Offset), tmp);
+        ds_ff_merge_unique_players(dummyPlayers, &dummyCount, tmp, n);
+        n = ds_ff_collect_players_from_queue(
+            ds_ff_read_ptr(matchGame + kDSFFTrainingOfflineQueue2Offset), tmp);
+        ds_ff_merge_unique_players(dummyPlayers, &dummyCount, tmp, n);
+    }
+    ds_ff_merge_unique_players(rawPlayers, &rawCount, dummyPlayers, dummyCount);
+
     bool showBots = ds_ff_esp_show_bots_enabled();
     bool wantSkeleton = ds_ff_esp_skeleton_enabled();
     DSFFProjectedPlayer next[kDSFFMaxPlayers] = {};
@@ -1211,30 +1322,51 @@ static void ds_ff_tick(void) {
         uint64_t player = rawPlayers[i];
         if (!ds_ff_valid(player) || player == localPlayer) continue;
 
+        bool isTrainingDummy = (dummyCount > 0) &&
+            ds_ff_is_in_ptr_list(player, dummyPlayers, dummyCount);
+
         // Skip recycled entities
         if (ds_ff_read_u8(player + kDSFFEntityRecycleOffset, 0) != 0) continue;
 
+        // Skip hidden / zone-changed ghost players (common in Training Ground)
+        if (!isTrainingDummy && ds_ff_player_is_hidden_by_vis_mask(player)) continue;
+
         // Skip teammates via MatchTeam membership (BR Squad/Duo, CS, Custom, etc.)
-        if (teammateCount > 0 && ds_ff_is_in_ptr_list(player, teammatePtrs, teammateCount)) {
+        if (!isTrainingDummy && teammateCount > 0 &&
+            ds_ff_is_in_ptr_list(player, teammatePtrs, teammateCount)) {
             continue;
         }
 
         // Bot filter
-        bool isBot = ds_ff_read_u8(player + kDSFFPlayerIsClientBotOffset, 0) != 0;
-        if (isBot && !showBots) continue;
+        bool isBot = isTrainingDummy ||
+            (ds_ff_read_u8(player + kDSFFPlayerIsClientBotOffset, 0) != 0);
+        if (isBot && !isTrainingDummy && !showBots) continue;
 
-        // Read HP / MaxHP / KnockDown / FactionId from PRIDataPool
+        // Read HP / MaxHP / KnockDown / FactionId / TrainingZone / Hide from PRIDataPool
         uint64_t priPool = ds_ff_read_ptr(player + kDSFFEntityPRIDataPoolOffset);
         int32_t hp = 200;
         int32_t maxHp = 200;
         bool hpValid = false;
         bool knocked = false;
         if (ds_ff_valid(priPool)) {
-            if (localFactionId > 0) {
-                int32_t pFaction = -1;
-                if (ds_ff_read_pri_i32(priPool, kDSFFPriFactionIdIndex, &pFaction) &&
-                    pFaction == localFactionId) {
+            if (!isTrainingDummy) {
+                int32_t hideVal = 0;
+                if (ds_ff_read_pri_i32(priPool, kDSFFPriHideIndex, &hideVal) && hideVal != 0) {
                     continue;
+                }
+                if (localTrainingZone > 0) {
+                    int32_t pZone = 0;
+                    if (ds_ff_read_pri_i32(priPool, kDSFFPriTrainingZoneIndex, &pZone) &&
+                        pZone != localTrainingZone) {
+                        continue;
+                    }
+                }
+                if (localFactionId > 0) {
+                    int32_t pFaction = -1;
+                    if (ds_ff_read_pri_i32(priPool, kDSFFPriFactionIdIndex, &pFaction) &&
+                        pFaction == localFactionId) {
+                        continue;
+                    }
                 }
             }
             int32_t curHpVal = 0;
@@ -1328,7 +1460,8 @@ static void ds_ff_tick(void) {
         }
         ds_ff_read_il2cpp_string(namePtr, dst.name, sizeof(dst.name));
         if (dst.name[0] == '\0') {
-            snprintf(dst.name, sizeof(dst.name), isBot ? "BOT" : "Enemy");
+            snprintf(dst.name, sizeof(dst.name),
+                     isTrainingDummy ? "Dummy" : (isBot ? "BOT" : "Enemy"));
         }
     }
 
