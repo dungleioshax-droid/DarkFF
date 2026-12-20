@@ -376,6 +376,24 @@ static uint64_t ds_aim_call_fp(RemoteCall *proc, void *fnPointer,
                                       g_dsAimDataPage);
 }
 
+// Set a float-typed HID field through its integer overlay (the factories'
+// FP arguments cannot be set by RemoteCall; SetIntegerValue is int-only).
+static void ds_aim_set_field_double(RemoteCall *proc, uint64_t event,
+                                    uint32_t field, double value) {
+    uint64_t bits = 0;
+    memcpy(&bits, &value, sizeof(bits));
+    DSRemoteArbCallWithTimeout(2, proc, IOHIDEventSetIntegerValue,
+                               event, (uint64_t)field, bits);
+}
+
+enum {
+    kDSAimFieldX = 0, kDSAimFieldY = 1, kDSAimFieldZ = 2,
+    kDSAimFieldPressure = 10, kDSAimFieldAuxPressure = 11,
+    kDSAimFieldTwist = 12, kDSAimFieldQuality = 17,
+    kDSAimFieldDensity = 18, kDSAimFieldIrregularity = 19,
+    kDSAimFieldMajorRadius = 20, kDSAimFieldMinorRadius = 21,
+};
+
 // Runs on the aim queue. x/y: points in the HUD window's coordinate
 // space (origin top-left), which is what BackBoard's digitizer consumes.
 static void ds_aim_remote_dispatch(DSAimTouchPhase phase, double x, double y) {
@@ -387,7 +405,11 @@ static void ds_aim_remote_dispatch(DSAimTouchPhase phase, double x, double y) {
     if (!ds_aim_ensure_channel()) return;
     RemoteCall *proc = g_dsAimProc;
 
-    uint64_t ts = mach_absolute_time(); // AbsoluteTime is uint64 on arm64
+    // AbsoluteTime{hi,lo} packed little-endian into one register:
+    // bits[31:0]=hi, bits[63:32]=lo (previous build swapped them).
+    uint64_t abNow = mach_absolute_time();
+    uint64_t ts = (uint64_t)(uint32_t)(abNow >> 32) |
+                  ((uint64_t)(uint32_t)abNow << 32);
 
     uint32_t mask;
     uint64_t touching;
@@ -413,11 +435,29 @@ static void ds_aim_remote_dispatch(DSAimTouchPhase phase, double x, double y) {
     const double zeros[10] = {};
     uint64_t hand = ds_aim_call_fp(proc, (void *)IOHIDEventCreateDigitizerEvent,
                                    handX, zeros, 1, 0);
+    BOOL directPath = NO;
+    BOOL gadgetFaulted = proc.lastError && proc.lastError.length > 0;
     if (!hand) {
-        // First failure trips the breaker: stop touching SpringBoard until
-        // aim is toggled off/on. (Ended already bypassed above once.)
-        ds_aim_trip_breaker(7);
+        // Gadget path failed (trap or NULL): fall back to a direct call
+        // (integer args only), then fix the FP-typed fields afterwards.
+        hand = DSRemoteArbCallWithTimeout(2, proc, IOHIDEventCreateDigitizerEvent,
+            (uint64_t)0, ts, (uint64_t)kDSAimDigitizerTransducerHand,
+            (uint64_t)0, (uint64_t)0, (uint64_t)kDSAimDigitizerEventTouch,
+            (uint64_t)0, (uint64_t)0, (uint64_t)1, (uint64_t)0);
+        directPath = hand != 0;
+    }
+    if (!hand) {
+        // Both paths failed: trip the breaker (70=trap, 71=NULL factory).
+        ds_aim_trip_breaker(gadgetFaulted ? 70 : 71);
         return;
+    }
+    if (directPath) {
+        const uint32_t base = 11u << 16;
+        ds_aim_set_field_double(proc, hand, base + kDSAimFieldX, 0.0);
+        ds_aim_set_field_double(proc, hand, base + kDSAimFieldY, 0.0);
+        ds_aim_set_field_double(proc, hand, base + kDSAimFieldZ, 0.0);
+        ds_aim_set_field_double(proc, hand, base + kDSAimFieldPressure, 0.0);
+        ds_aim_set_field_double(proc, hand, base + kDSAimFieldAuxPressure, 0.0);
     }
     DSRemoteArbCallWithTimeout(2, proc, IOHIDEventSetIntegerValue,
                                hand, (uint64_t)kDSAimHIDFieldDisplayIntegrated, (uint64_t)1);
@@ -425,14 +465,36 @@ static void ds_aim_remote_dispatch(DSAimTouchPhase phase, double x, double y) {
     const uint64_t fingerX[8] = { 0, ts, kDSAimFingerIndex, kDSAimFingerIdentity,
                                   mask, touching, touching, 0 };
     const double fingerD[10] = { x, y, 0, 0, 0, 5.0, 5.0, 1.0, 1.0, 1.0 };
-    uint64_t finger = ds_aim_call_fp(proc,
+    uint64_t finger = directPath ? 0 : ds_aim_call_fp(proc,
         (void *)IOHIDEventCreateDigitizerFingerEventWithQuality,
         fingerX, fingerD, 0, 0);
+    BOOL fingerGadgetFaulted = proc.lastError && proc.lastError.length > 0;
+    if (!finger) {
+        // Direct path (integer args only), fields fixed afterwards.
+        finger = DSRemoteArbCallWithTimeout(2, proc,
+            IOHIDEventCreateDigitizerFingerEventWithQuality,
+            (uint64_t)0, ts, (uint64_t)kDSAimFingerIndex,
+            (uint64_t)kDSAimFingerIdentity, (uint64_t)mask,
+            touching, touching, (uint64_t)0);
+        if (finger) {
+            const uint32_t base = 11u << 16;
+            ds_aim_set_field_double(proc, finger, base + kDSAimFieldX, x);
+            ds_aim_set_field_double(proc, finger, base + kDSAimFieldY, y);
+            ds_aim_set_field_double(proc, finger, base + kDSAimFieldZ, 0.0);
+            ds_aim_set_field_double(proc, finger, base + kDSAimFieldPressure, 0.0);
+            ds_aim_set_field_double(proc, finger, base + kDSAimFieldTwist, 0.0);
+            ds_aim_set_field_double(proc, finger, base + kDSAimFieldMajorRadius, 5.0);
+            ds_aim_set_field_double(proc, finger, base + kDSAimFieldMinorRadius, 5.0);
+            ds_aim_set_field_double(proc, finger, base + kDSAimFieldQuality, 1.0);
+            ds_aim_set_field_double(proc, finger, base + kDSAimFieldDensity, 1.0);
+            ds_aim_set_field_double(proc, finger, base + kDSAimFieldIrregularity, 1.0);
+        }
+    }
     if (!finger) {
         // Finger factory failed: release the hand we already created, trip
         // the breaker, and stop. Never dispatch a finger-less hand event.
         DSRemoteArbCallWithTimeout(2, proc, CFRelease, hand);
-        ds_aim_trip_breaker(8);
+        ds_aim_trip_breaker(fingerGadgetFaulted ? 80 : 81);
         return;
     }
     if (finger) {
