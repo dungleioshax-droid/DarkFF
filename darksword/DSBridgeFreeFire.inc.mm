@@ -65,17 +65,13 @@ static const uint64_t kDSFFEntityCachedTransformNodeDicOffset = 0x48ULL; // Dict
 static const uint64_t kDSFFEntityCachedTransformOffset = 0x58ULL;
 static const uint64_t kDSFFEntityPRIDataPoolOffset = 0x70ULL;
 static const uint64_t kDSFFPlayerIdStructOffset = 0x480ULL;
-static const uint64_t kDSFFPlayerMainCamTransformOffset = 0x460ULL;      // COW.GamePlay.Player.MainCameraTransform
 static const uint64_t kDSFFPlayerIdTeamIdSubOffset = 0x04ULL;
 static const uint64_t kDSFFPlayerNickNameOffset = 0x508ULL;
 static const uint64_t kDSFFPlayerOriginalNickNameOffset = 0x510ULL;
 static const uint64_t kDSFFPlayerIsClientBotOffset = 0x518ULL;
-static const uint64_t kDSFFPlayerAimRotPrimaryOffset = 0x5C8ULL;         // COW.GamePlay.Player.KPJBJIPPDEA (right after AimCount)
 static const uint64_t kDSFFPlayerActiveWeaponOffset = 0x678ULL;    // ActiveUISightingWeapon (LLKBKJNHFAO)
-static const uint64_t kDSFFPlayerAimRotBackingOffset = 0x68CULL;         // COW.GamePlay.Player.<FABFBCAOJLP>k__BackingField
 static const uint64_t kDSFFPlayerFallbackWeaponOffset = 0x1970ULL; // CEMHJOIHAHH (LLKBKJNHFAO)
 static const uint64_t kDSFFPlayerLastFireBtnDownTimeOffset = 0x19ECULL;  // COW.GamePlay.Player.LastFireBtnDownTime
-static const uint64_t kDSFFPlayerCurrentAimRotOffset = 0x1C94ULL;        // COW.GamePlay.Player.m_CurrentAimRotation
 static const uint64_t kDSFFWeaponItemIdOffset = 0x10ULL;           // DJKGFKKGLKK.HJPOPLNIOEA
 static const uint64_t kDSFFWeaponNameStrOffset = 0x18ULL;          // DJKGFKKGLKK.JANJDCFJMDH
 static const uint64_t kDSFFPlayerHeadNodeOffset = 0x718ULL;
@@ -195,8 +191,10 @@ static std::atomic<bool> g_dsffEspShowBots(true);
 static std::atomic<bool> g_dsffEspSkeleton(true);
 static std::atomic<bool> g_dsffEspWeapon(true);
 static std::atomic<bool> g_dsffAimbot(false);
+static std::atomic<bool> g_dsffAimHead(true);
 static std::atomic<bool> g_dsffSilentShowFov(true);
 static std::atomic<float> g_dsffSilentFov(120.0f);
+static std::atomic<float> g_dsffAimSpeed(0.45f);
 static std::atomic<float> g_dsffViewportW(844.0f);
 static std::atomic<float> g_dsffViewportH(390.0f);
 
@@ -227,11 +225,17 @@ static bool ds_ff_esp_weapon_enabled(void) {
 static bool ds_ff_aimbot_enabled(void) {
     return g_dsffAimbot.load(std::memory_order_acquire);
 }
+static bool ds_ff_aim_head_enabled(void) {
+    return g_dsffAimHead.load(std::memory_order_acquire);
+}
 static bool ds_ff_silent_show_fov_enabled(void) {
     return g_dsffSilentShowFov.load(std::memory_order_acquire);
 }
 static float ds_ff_silent_fov(void) {
     return g_dsffSilentFov.load(std::memory_order_acquire);
+}
+static float ds_ff_aim_speed(void) {
+    return g_dsffAimSpeed.load(std::memory_order_acquire);
 }
 
 static void ds_ff_esp_set_enabled(bool v) {
@@ -261,6 +265,9 @@ static void ds_ff_esp_set_weapon(bool v) {
 static void ds_ff_aimbot_set_enabled(bool v) {
     g_dsffAimbot.store(v, std::memory_order_release);
 }
+static void ds_ff_aim_head_set_enabled(bool v) {
+    g_dsffAimHead.store(v, std::memory_order_release);
+}
 static void ds_ff_silent_show_fov_set_enabled(bool v) {
     g_dsffSilentShowFov.store(v, std::memory_order_release);
 }
@@ -269,6 +276,12 @@ static void ds_ff_silent_set_fov(float radiusPt) {
     if (radiusPt < 40.0f) radiusPt = 40.0f;
     if (radiusPt > 280.0f) radiusPt = 280.0f;
     g_dsffSilentFov.store(radiusPt, std::memory_order_release);
+}
+static void ds_ff_aim_speed_set(float speed) {
+    if (!isfinite(speed)) return;
+    if (speed < 0.15f) speed = 0.15f;
+    if (speed > 1.00f) speed = 1.00f;
+    g_dsffAimSpeed.store(speed, std::memory_order_release);
 }
 static void ds_ff_set_viewport_size(float width, float height) {
     if (!isfinite(width) || !isfinite(height) || width < 100.0f || height < 100.0f) return;
@@ -283,11 +296,6 @@ static inline bool ds_ff_valid(uint64_t address) {
 static bool ds_ff_read(uint64_t address, void *buffer, size_t size) {
     if (!g_dsffVmMap || !ds_ff_valid(address) || !buffer || size == 0) return false;
     return ds_debug_read_bytes(g_dsffVmMap, address, buffer, size) ? true : false;
-}
-
-static bool ds_ff_write(uint64_t address, const void *buffer, size_t size) {
-    if (!g_dsffVmMap || !ds_ff_valid(address) || !buffer || size == 0) return false;
-    return ds_debug_write_bytes(g_dsffVmMap, address, buffer, size) ? true : false;
 }
 
 static uint64_t ds_ff_read_ptr(uint64_t address) {
@@ -337,7 +345,10 @@ static void ds_ff_stop_proc_watcher(void) {
     }
 }
 
+static void ds_ff_touch_aim_release(void);
+
 static void ds_ff_detach(bool targetAlive) {
+    ds_ff_touch_aim_release();
     ds_ff_stop_proc_watcher();
     ds_ff_clear_published();
     ds_debug_shmem_release_owner(DSDebugShmemOwner::FreeFire, targetAlive ? YES : NO);
@@ -356,6 +367,7 @@ static void ds_ff_detach(bool targetAlive) {
 }
 
 static void ds_ff_overlay_reset(void) {
+    ds_ff_touch_aim_release();
     ds_ff_clear_published();
 }
 
@@ -1641,73 +1653,119 @@ static void ds_ff_read_player_weapon(uint64_t player, uint64_t priPool,
     }
 }
 
-#pragma mark - Free Fire Aimbot (Fire-Lock)
+#pragma mark - Free Fire Touch Aimbot (100% Read-Only, IOHIDEvent)
 
-static inline bool ds_ff_vec3_finite(const DSFFVec3 &v) {
-    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+extern "C" {
+typedef struct __IOHIDEvent *DSIOHIDEventRef;
+typedef struct __IOHIDEventSystemClient *DSIOHIDEventSystemClientRef;
+#ifdef __LP64__
+typedef double DSIOHIDFloat;
+#else
+typedef float DSIOHIDFloat;
+#endif
+
+DSIOHIDEventSystemClientRef IOHIDEventSystemClientCreate(CFAllocatorRef allocator);
+void IOHIDEventSystemClientDispatchEvent(DSIOHIDEventSystemClientRef client, DSIOHIDEventRef event);
+DSIOHIDEventRef IOHIDEventCreateDigitizerEvent(
+    CFAllocatorRef allocator, uint64_t timeStamp, uint32_t type,
+    uint32_t index, uint32_t identity, uint32_t eventMask, uint32_t buttonMask,
+    DSIOHIDFloat x, DSIOHIDFloat y, DSIOHIDFloat z,
+    DSIOHIDFloat tipPressure, DSIOHIDFloat barrelPressure,
+    Boolean range, Boolean touch, uint32_t options);
+DSIOHIDEventRef IOHIDEventCreateDigitizerFingerEvent(
+    CFAllocatorRef allocator, uint64_t timeStamp,
+    uint32_t index, uint32_t identity, uint32_t eventMask,
+    DSIOHIDFloat x, DSIOHIDFloat y, DSIOHIDFloat z,
+    DSIOHIDFloat tipPressure, DSIOHIDFloat twist,
+    Boolean range, Boolean touch, uint32_t options);
+void IOHIDEventAppendEvent(DSIOHIDEventRef parent, DSIOHIDEventRef child);
+void IOHIDEventSetIntegerValue(DSIOHIDEventRef event, uint32_t field, int value);
+void IOHIDEventSetSenderID(DSIOHIDEventRef event, uint64_t senderID);
 }
 
-static bool ds_ff_quat_is_unit(const DSFFVec4 &q) {
-    if (!isfinite(q.x) || !isfinite(q.y) || !isfinite(q.z) || !isfinite(q.w)) return false;
-    float magSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-    return magSq > 0.90f && magSq < 1.10f;
-}
+static const uint32_t kDSHIDDigitizerTypeHand = 3;
+static const uint32_t kDSHIDDigitizerEventRange = (1U << 0);
+static const uint32_t kDSHIDDigitizerEventTouch = (1U << 1);
+static const uint32_t kDSHIDDigitizerEventPosition = (1U << 2);
+static const uint32_t kDSHIDFieldDigitizerIsDisplayIntegrated = (11U << 16) | 25U;
+static const uint64_t kDSHIDSenderID = 0x8000000817319372ULL;
+static const uint32_t kDSHIDVirtualFingerIndex = 9;
+static const float kDSFFTouchAnchorU = 0.72f;
+static const float kDSFFTouchAnchorV = 0.48f;
 
-// Unity left-handed Y-up Quaternion.LookRotation(forward, up={0,1,0})
-static bool ds_ff_look_rotation(const DSFFVec3 &dir, DSFFVec4 *outQuat) {
-    if (!outQuat || !ds_ff_vec3_finite(dir)) return false;
-    float len = sqrtf(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
-    if (!isfinite(len) || len < 1e-4f) return false;
-    float fx = dir.x / len, fy = dir.y / len, fz = dir.z / len;
+static DSIOHIDEventSystemClientRef g_dsffHidClient = NULL;
+static bool g_dsffTouchDown = false;
+static float g_dsffTouchCurU = kDSFFTouchAnchorU;
+static float g_dsffTouchCurV = kDSFFTouchAnchorV;
 
-    // right = normalize(cross((0, 1, 0), forward)) = normalize((fz, 0, -fx))
-    float rx = fz, ry = 0.0f, rz = -fx;
-    float rLen = sqrtf(rx * rx + rz * rz);
-    if (rLen < 1e-4f) {
-        rx = 1.0f; ry = 0.0f; rz = 0.0f;
-    } else {
-        rx /= rLen; rz /= rLen;
+static bool ds_ff_touch_dispatch_landscape(float landU, float landV,
+                                           uint32_t eventMask,
+                                           bool touching) {
+    UIInterfaceOrientation orient = ds_active_orientation();
+    if (!UIInterfaceOrientationIsLandscape(orient)) return false;
+
+    if (!g_dsffHidClient) {
+        g_dsffHidClient = IOHIDEventSystemClientCreate(kCFAllocatorDefault);
+        if (!g_dsffHidClient) return false;
     }
 
-    // orthoUp = cross(forward, right)
-    float ux = fy * rz - fz * ry;
-    float uy = fz * rx - fx * rz;
-    float uz = fx * ry - fy * rx;
+    // Clamp inside safe normalized bounds [0.05..0.95]
+    if (landU < 0.05f) landU = 0.05f;
+    if (landU > 0.95f) landU = 0.95f;
+    if (landV < 0.05f) landV = 0.05f;
+    if (landV > 0.95f) landV = 0.95f;
 
-    float m00 = rx, m01 = ux, m02 = fx;
-    float m10 = ry, m11 = uy, m12 = fy;
-    float m20 = rz, m21 = uz, m22 = fz;
-
-    DSFFVec4 q = {};
-    float trace = m00 + m11 + m22;
-    if (trace > 0.0f) {
-        float s = sqrtf(trace + 1.0f) * 2.0f;
-        q.w = 0.25f * s;
-        q.x = (m21 - m12) / s;
-        q.y = (m02 - m20) / s;
-        q.z = (m10 - m01) / s;
-    } else if (m00 > m11 && m00 > m22) {
-        float s = sqrtf(1.0f + m00 - m11 - m22) * 2.0f;
-        q.w = (m21 - m12) / s;
-        q.x = 0.25f * s;
-        q.y = (m01 + m10) / s;
-        q.z = (m02 + m20) / s;
-    } else if (m11 > m22) {
-        float s = sqrtf(1.0f + m11 - m00 - m22) * 2.0f;
-        q.w = (m02 - m20) / s;
-        q.x = (m01 + m10) / s;
-        q.y = 0.25f * s;
-        q.z = (m12 + m21) / s;
+    // Convert normalized landscape (u, v) to physical portrait (px, py)
+    float px = 0.5f, py = 0.5f;
+    if (orient == UIInterfaceOrientationLandscapeLeft) {
+        px = landV;
+        py = 1.0f - landU;
     } else {
-        float s = sqrtf(1.0f + m22 - m00 - m11) * 2.0f;
-        q.w = (m10 - m01) / s;
-        q.x = (m02 + m20) / s;
-        q.y = (m12 + m21) / s;
-        q.z = 0.25f * s;
+        // UIInterfaceOrientationLandscapeRight (notch on left, home bar on right)
+        px = 1.0f - landV;
+        py = landU;
     }
-    if (!ds_ff_quat_is_unit(q)) return false;
-    *outQuat = q;
+
+    uint64_t ts = mach_absolute_time();
+    DSIOHIDEventRef parent = IOHIDEventCreateDigitizerEvent(
+        kCFAllocatorDefault, ts, kDSHIDDigitizerTypeHand,
+        0, 0, eventMask, 0,
+        (DSIOHIDFloat)px, (DSIOHIDFloat)py, 0.0, 0.0, 0.0,
+        touching ? true : false, touching ? true : false, 0);
+    if (!parent) return false;
+
+    DSIOHIDEventRef child = IOHIDEventCreateDigitizerFingerEvent(
+        kCFAllocatorDefault, ts,
+        kDSHIDVirtualFingerIndex, kDSHIDVirtualFingerIndex,
+        eventMask,
+        (DSIOHIDFloat)px, (DSIOHIDFloat)py, 0.0, 0.0, 0.0,
+        touching ? true : false, touching ? true : false, 0);
+    if (!child) {
+        CFRelease(parent);
+        return false;
+    }
+
+    IOHIDEventSetIntegerValue(parent, kDSHIDFieldDigitizerIsDisplayIntegrated, 1);
+    IOHIDEventSetIntegerValue(child, kDSHIDFieldDigitizerIsDisplayIntegrated, 1);
+    IOHIDEventSetSenderID(parent, kDSHIDSenderID);
+    IOHIDEventSetSenderID(child, kDSHIDSenderID);
+    IOHIDEventAppendEvent(parent, child);
+    CFRelease(child);
+
+    IOHIDEventSystemClientDispatchEvent(g_dsffHidClient, parent);
+    CFRelease(parent);
     return true;
+}
+
+static void ds_ff_touch_aim_release(void) {
+    if (!g_dsffTouchDown) return;
+    ds_ff_touch_dispatch_landscape(
+        g_dsffTouchCurU, g_dsffTouchCurV,
+        kDSHIDDigitizerEventRange | kDSHIDDigitizerEventTouch,
+        false);
+    g_dsffTouchDown = false;
+    g_dsffTouchCurU = kDSFFTouchAnchorU;
+    g_dsffTouchCurV = kDSFFTouchAnchorV;
 }
 
 static uint64_t ds_ff_read_fire_cmd(uint64_t localPlayer) {
@@ -1743,7 +1801,7 @@ static bool ds_ff_is_local_firing(uint64_t localPlayer, uint64_t localPri) {
     if (ds_ff_read(localPlayer + kDSFFPlayerLastFireBtnDownTimeOffset, &btnTime, sizeof(btnTime)) &&
         isfinite(btnTime) && btnTime > 0.0f) {
         if (g_dsffLastFireBtnDownTime > 0.0f && fabsf(btnTime - g_dsffLastFireBtnDownTime) > 1e-4f) {
-            g_dsffFirePulseUntil = CFAbsoluteTimeGetCurrent() + 0.14;
+            g_dsffFirePulseUntil = CFAbsoluteTimeGetCurrent() + 0.16;
         }
         g_dsffLastFireBtnDownTime = btnTime;
     }
@@ -1753,38 +1811,64 @@ static bool ds_ff_is_local_firing(uint64_t localPlayer, uint64_t localPri) {
     return firing;
 }
 
-// Aimbot (fire-lock): rotates LocalPlayer's main aim quaternions while firing.
-static bool ds_ff_apply_aimbot(uint64_t localPlayer,
-                               const DSFFVec3 &camOrigin,
-                               const DSFFVec3 &localOrigin,
-                               const DSFFVec3 &targetHeadPos,
-                               bool isFiring) {
-    if (!isFiring || !ds_ff_valid(localPlayer) || !ds_ff_vec3_finite(targetHeadPos)) return false;
-    DSFFVec3 aimOrigin = ds_ff_vec3_finite(camOrigin) ? camOrigin : localOrigin;
-    DSFFVec3 dir = {
-        targetHeadPos.x - aimOrigin.x,
-        targetHeadPos.y - aimOrigin.y,
-        targetHeadPos.z - aimOrigin.z
-    };
-    DSFFVec4 aimQuat = {};
-    if (!ds_ff_look_rotation(dir, &aimQuat)) return false;
-
-    bool wrote = false;
-    const uint64_t quatOffsets[3] = {
-        kDSFFPlayerAimRotPrimaryOffset,
-        kDSFFPlayerAimRotBackingOffset,
-        kDSFFPlayerCurrentAimRotOffset,
-    };
-    for (int i = 0; i < 3; i++) {
-        DSFFVec4 curQ = {};
-        if (ds_ff_read(localPlayer + quatOffsets[i], &curQ, sizeof(curQ)) &&
-            ds_ff_quat_is_unit(curQ)) {
-            if (ds_ff_write(localPlayer + quatOffsets[i], &aimQuat, sizeof(aimQuat))) {
-                wrote = true;
-            }
-        }
+// Smooth proportional touch drag (100% read-only; zero bytes written to game RAM).
+// Uncalibrated defaults: gain = aimSpeed * 0.32, maxStep = 28 * aimSpeed + 4 pt/tick.
+static bool ds_ff_touch_aim_step(float targetU, float targetV,
+                                 float viewW, float viewH,
+                                 bool isFiring) {
+    if (!isFiring || !isfinite(targetU) || !isfinite(targetV) ||
+        viewW < 100.0f || viewH < 100.0f ||
+        !UIInterfaceOrientationIsLandscape(ds_active_orientation())) {
+        ds_ff_touch_aim_release();
+        return false;
     }
-    return wrote;
+
+    float errX = (targetU - 0.5f) * viewW;
+    float errY = (targetV - 0.5f) * viewH;
+    float errDist = sqrtf(errX * errX + errY * errY);
+
+    if (!g_dsffTouchDown) {
+        g_dsffTouchCurU = kDSFFTouchAnchorU;
+        g_dsffTouchCurV = kDSFFTouchAnchorV;
+        if (!ds_ff_touch_dispatch_landscape(
+                g_dsffTouchCurU, g_dsffTouchCurV,
+                kDSHIDDigitizerEventRange | kDSHIDDigitizerEventTouch | kDSHIDDigitizerEventPosition,
+                true)) {
+            return false;
+        }
+        g_dsffTouchDown = true;
+    }
+
+    // Deadzone: within 2pt of target, keep finger steady without jitter.
+    if (errDist < 2.0f) return true;
+
+    float speed = ds_ff_aim_speed();
+    float gain = speed * 0.32f;
+    float stepX = errX * gain;
+    float stepY = errY * gain;
+    float stepLen = sqrtf(stepX * stepX + stepY * stepY);
+    float maxStep = 28.0f * speed + 4.0f;
+    if (stepLen > maxStep && stepLen > 1e-4f) {
+        float s = maxStep / stepLen;
+        stepX *= s;
+        stepY *= s;
+    }
+
+    float nextU = g_dsffTouchCurU + stepX / viewW;
+    float nextV = g_dsffTouchCurV + stepY / viewH;
+
+    // Recenter virtual finger cleanly if it reaches the edge of the right look zone.
+    if (nextU < 0.52f || nextU > 0.92f || nextV < 0.16f || nextV > 0.80f) {
+        ds_ff_touch_aim_release();
+        return true;
+    }
+
+    g_dsffTouchCurU = nextU;
+    g_dsffTouchCurV = nextV;
+    return ds_ff_touch_dispatch_landscape(
+        g_dsffTouchCurU, g_dsffTouchCurV,
+        kDSHIDDigitizerEventPosition,
+        true);
 }
 
 #pragma mark - Free Fire Main Tick
@@ -1792,6 +1876,9 @@ static bool ds_ff_apply_aimbot(uint64_t localPlayer,
 static void ds_ff_tick(void) {
     bool wantEsp = ds_ff_esp_enabled();
     bool wantAimbot = ds_ff_aimbot_enabled();
+    if (!wantAimbot) {
+        ds_ff_touch_aim_release();
+    }
     if (!wantEsp && !wantAimbot) {
         if (g_dsffHasSource.load(std::memory_order_acquire)) {
             ds_ff_clear_published();
@@ -1959,23 +2046,14 @@ static void ds_ff_tick(void) {
     bool showBots = ds_ff_esp_show_bots_enabled();
     bool wantSkeleton = wantEsp && ds_ff_esp_skeleton_enabled();
     bool wantWeapon = wantEsp && ds_ff_esp_weapon_enabled();
+    bool aimHead = ds_ff_aim_head_enabled();
     float silentFovPt = ds_ff_silent_fov();
     float viewW = g_dsffViewportW.load(std::memory_order_acquire);
     float viewH = g_dsffViewportH.load(std::memory_order_acquire);
-    uint64_t bestSilentEntity = 0;
-    DSFFVec3 bestSilentHead = {};
+    bool hasBestAimTarget = false;
+    float bestAimU = 0.5f;
+    float bestAimV = 0.5f;
     float bestSilentDistPt = silentFovPt;
-    DSFFVec3 localOrigin = hasLocalPos
-        ? DSFFVec3{ localPos.x, localPos.y + 1.55f, localPos.z }
-        : DSFFVec3{ 0.0f, 0.0f, 0.0f };
-    if (ds_ff_valid(localPlayer)) {
-        uint64_t localHeadNode = ds_ff_read_ptr(localPlayer + kDSFFPlayerHeadNodeOffset);
-        DSFFVec3 localHead = {};
-        if (ds_ff_read_transform_node_pos(localHeadNode, &localHead) &&
-            ds_ff_vec3_finite(localHead)) {
-            localOrigin = localHead;
-        }
-    }
     DSFFProjectedPlayer next[kDSFFMaxPlayers] = {};
     int nextCount = 0;
     int totalLiveEnemies = 0;
@@ -2111,18 +2189,35 @@ static void ds_ff_tick(void) {
         if (headU < -0.25f || headU > 1.25f || headV < -0.25f || headV > 1.25f) continue;
 
         if (wantAimbot && !knocked) {
-            DSFFVec3 aimHead = hasHeadPos
-                ? DSFFVec3{ exactHead.x, exactHead.y + 0.08f, exactHead.z }
-                : DSFFVec3{ rootPos.x, rootPos.y + 1.56f, rootPos.z };
+            DSFFVec3 aimTarget = {};
+            if (aimHead) {
+                aimTarget = hasHeadPos
+                    ? DSFFVec3{ exactHead.x, exactHead.y + 0.08f, exactHead.z }
+                    : DSFFVec3{ rootPos.x, rootPos.y + 1.56f, rootPos.z };
+            } else {
+                DSFFVec3 chestPos = {};
+                if (ds_ff_valid(namedBones.nodePtr[DSFFBoneSpine1]) &&
+                    ds_ff_read_transform_node_pos(namedBones.nodePtr[DSFFBoneSpine1], &chestPos)) {
+                    aimTarget = chestPos;
+                } else if (ds_ff_valid(namedBones.nodePtr[DSFFBoneSpine]) &&
+                           ds_ff_read_transform_node_pos(namedBones.nodePtr[DSFFBoneSpine], &chestPos)) {
+                    aimTarget = chestPos;
+                } else if (hasHeadPos) {
+                    aimTarget = DSFFVec3{ exactHead.x, exactHead.y - 0.30f, exactHead.z };
+                } else {
+                    aimTarget = DSFFVec3{ rootPos.x, rootPos.y + 1.22f, rootPos.z };
+                }
+            }
             float aimU = 0.0f, aimV = 0.0f;
-            if (ds_ff_project_world_to_screen(vp, aimHead, &aimU, &aimV)) {
+            if (ds_ff_project_world_to_screen(vp, aimTarget, &aimU, &aimV)) {
                 float sx = (aimU - 0.5f) * viewW;
                 float sy = (aimV - 0.5f) * viewH;
                 float fovDistPt = sqrtf(sx * sx + sy * sy);
                 if (fovDistPt <= bestSilentDistPt) {
                     bestSilentDistPt = fovDistPt;
-                    bestSilentEntity = player;
-                    bestSilentHead = aimHead;
+                    bestAimU = aimU;
+                    bestAimV = aimV;
+                    hasBestAimTarget = true;
                 }
             }
         }
@@ -2209,18 +2304,23 @@ static void ds_ff_tick(void) {
         if (headU < -0.25f || headU > 1.25f || headV < -0.25f || headV > 1.25f) continue;
 
         if (wantAimbot) {
-            DSFFVec3 aimHead = hasHeadPos
-                ? DSFFVec3{ exactHead.x, exactHead.y + 0.08f, exactHead.z }
-                : DSFFVec3{ rootPos.x, rootPos.y + 1.56f, rootPos.z };
+            DSFFVec3 aimTarget = aimHead
+                ? (hasHeadPos
+                    ? DSFFVec3{ exactHead.x, exactHead.y + 0.08f, exactHead.z }
+                    : DSFFVec3{ rootPos.x, rootPos.y + 1.56f, rootPos.z })
+                : (hasHeadPos
+                    ? DSFFVec3{ exactHead.x, exactHead.y - 0.30f, exactHead.z }
+                    : DSFFVec3{ rootPos.x, rootPos.y + 1.22f, rootPos.z });
             float aimU = 0.0f, aimV = 0.0f;
-            if (ds_ff_project_world_to_screen(vp, aimHead, &aimU, &aimV)) {
+            if (ds_ff_project_world_to_screen(vp, aimTarget, &aimU, &aimV)) {
                 float sx = (aimU - 0.5f) * viewW;
                 float sy = (aimV - 0.5f) * viewH;
                 float fovDistPt = sqrtf(sx * sx + sy * sy);
                 if (fovDistPt <= bestSilentDistPt) {
                     bestSilentDistPt = fovDistPt;
-                    bestSilentEntity = pawn;
-                    bestSilentHead = aimHead;
+                    bestAimU = aimU;
+                    bestAimV = aimV;
+                    hasBestAimTarget = true;
                 }
             }
         }
@@ -2257,19 +2357,13 @@ static void ds_ff_tick(void) {
         }
     }
 
-    bool aimbotFired = false;
-    bool hasTargetInFov = ds_ff_valid(bestSilentEntity);
-    if (wantAimbot && ds_ff_valid(localPlayer) && hasTargetInFov) {
-        DSFFVec3 camOrigin = localOrigin;
-        uint64_t mainCamTf = ds_ff_read_ptr(localPlayer + kDSFFPlayerMainCamTransformOffset);
-        DSFFVec3 camPos = {};
-        if (ds_ff_read_transform_pos(mainCamTf, &camPos) && ds_ff_vec3_finite(camPos)) {
-            camOrigin = camPos;
-        }
+    bool aimbotActive = false;
+    if (wantAimbot && ds_ff_valid(localPlayer) && hasBestAimTarget) {
         uint64_t localPriForFire = ds_ff_read_ptr(localPlayer + kDSFFEntityPRIDataPoolOffset);
         bool localFiring = ds_ff_is_local_firing(localPlayer, localPriForFire);
-        aimbotFired = ds_ff_apply_aimbot(
-            localPlayer, camOrigin, localOrigin, bestSilentHead, localFiring);
+        aimbotActive = ds_ff_touch_aim_step(bestAimU, bestAimV, viewW, viewH, localFiring);
+    } else {
+        ds_ff_touch_aim_release();
     }
 
     int maxSkelSegs = 0;
@@ -2278,7 +2372,7 @@ static void ds_ff_tick(void) {
     }
     char mgName[16] = {};
     ds_ff_read_il2cpp_class_name(matchGame, mgName, sizeof(mgName));
-    const char *aimTag = wantAimbot ? (aimbotFired ? "FIRE" : (hasTargetInFov ? "LOCK" : "ON")) : "OFF";
+    const char *aimTag = wantAimbot ? (aimbotActive ? "TOUCH" : (hasBestAimTarget ? "LOCK" : "ON")) : "OFF";
     ds_ff_set_status("PID:%u %s T:%d B:%d A:%s",
                      g_dsffPid, mgName[0] ? mgName : "MG",
                      totalLiveEnemies, maxSkelSegs, aimTag);
