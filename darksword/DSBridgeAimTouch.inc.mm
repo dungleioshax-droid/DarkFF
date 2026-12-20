@@ -21,6 +21,7 @@
 
 #import "IOKit+SPI.h"
 #import <sys/mman.h>
+#import <mach/mach_time.h>
 
 static std::atomic<bool> g_dsAimEnabled(false);
 static std::atomic<bool> g_dsAimIgnoreKnocked(true);
