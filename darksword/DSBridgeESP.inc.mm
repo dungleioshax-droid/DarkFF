@@ -778,7 +778,7 @@ static UIImage *ds_hosted_menu_toggle_image(void) {
 }
 
 // ============================================================================
-// Liquid Glass Custom Controls (Switch, Slider, Button, Card)
+// DarkFF Prism — Original Obsidian Liquid Glass & Bento Grid UI
 // ============================================================================
 
 @interface DSGlassSwitch : UIControl
@@ -792,22 +792,22 @@ static UIImage *ds_hosted_menu_toggle_image(void) {
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:CGRectMake(frame.origin.x, frame.origin.y, 42.0, 22.0)];
+    self = [super initWithFrame:CGRectMake(frame.origin.x, frame.origin.y, 44.0, 24.0)];
     if (self) {
         self.backgroundColor = UIColor.clearColor;
         _trackView = [[UIView alloc] initWithFrame:self.bounds];
         _trackView.userInteractionEnabled = NO;
-        _trackView.layer.cornerRadius = 11.0;
+        _trackView.layer.cornerRadius = 12.0;
         _trackView.layer.borderWidth = 1.0;
         [self addSubview:_trackView];
 
-        _thumbView = [[UIView alloc] initWithFrame:CGRectMake(2.0, 2.0, 18.0, 18.0)];
+        _thumbView = [[UIView alloc] initWithFrame:CGRectMake(2.5, 2.5, 19.0, 19.0)];
         _thumbView.userInteractionEnabled = NO;
         _thumbView.backgroundColor = UIColor.whiteColor;
-        _thumbView.layer.cornerRadius = 9.0;
+        _thumbView.layer.cornerRadius = 9.5;
         _thumbView.layer.shadowColor = UIColor.blackColor.CGColor;
-        _thumbView.layer.shadowOpacity = 0.28f;
-        _thumbView.layer.shadowRadius = 2.5f;
+        _thumbView.layer.shadowOpacity = 0.30f;
+        _thumbView.layer.shadowRadius = 3.0f;
         _thumbView.layer.shadowOffset = CGSizeMake(0.0, 1.0);
         [self addSubview:_thumbView];
 
@@ -823,7 +823,7 @@ static UIImage *ds_hosted_menu_toggle_image(void) {
     if (w <= 0.0 || h <= 0.0) return;
     _trackView.frame = self.bounds;
     _trackView.layer.cornerRadius = h * 0.5;
-    CGFloat pad = 2.0;
+    CGFloat pad = 2.5;
     CGFloat knob = MAX(12.0, h - pad * 2.0);
     CGFloat knobX = _on ? (w - knob - pad) : pad;
     _thumbView.frame = CGRectMake(knobX, pad, knob, knob);
@@ -847,25 +847,25 @@ static UIImage *ds_hosted_menu_toggle_image(void) {
     void (^updates)(void) = ^{
         CGFloat w = CGRectGetWidth(self.bounds);
         CGFloat h = CGRectGetHeight(self.bounds);
-        if (w <= 0.0) w = 42.0;
-        if (h <= 0.0) h = 22.0;
-        CGFloat pad = 2.0;
+        if (w <= 0.0) w = 44.0;
+        if (h <= 0.0) h = 24.0;
+        CGFloat pad = 2.5;
         CGFloat knob = MAX(12.0, h - pad * 2.0);
         CGFloat knobX = self->_on ? (w - knob - pad) : pad;
         self->_thumbView.frame = CGRectMake(knobX, pad, knob, knob);
         self->_thumbView.layer.cornerRadius = knob * 0.5;
         if (self->_on) {
-            self->_trackView.backgroundColor = [UIColor colorWithRed:0.20 green:0.71 blue:1.00 alpha:0.90];
-            self->_trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.72].CGColor;
+            self->_trackView.backgroundColor = [UIColor colorWithRed:0.00 green:0.84 blue:0.70 alpha:0.92];
+            self->_trackView.layer.borderColor = [UIColor colorWithRed:0.55 green:1.00 blue:0.92 alpha:0.75].CGColor;
         } else {
-            self->_trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
-            self->_trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.42].CGColor;
+            self->_trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.11];
+            self->_trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.24].CGColor;
         }
     };
     if (animated) {
         [UIView animateWithDuration:0.28
                               delay:0.0
-             usingSpringWithDamping:0.74
+             usingSpringWithDamping:0.72
               initialSpringVelocity:0.35
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                          animations:updates
@@ -876,9 +876,8 @@ static UIImage *ds_hosted_menu_toggle_image(void) {
 }
 
 - (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
-    (void)touch;
-    (void)event;
-    [UIView animateWithDuration:0.14
+    (void)touch; (void)event;
+    [UIView animateWithDuration:0.12
                           delay:0.0
                         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                      animations:^{
@@ -890,8 +889,7 @@ static UIImage *ds_hosted_menu_toggle_image(void) {
 - (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     (void)event;
     CGPoint pt = [touch locationInView:self];
-    CGRect hitBounds = CGRectInset(self.bounds, -12.0, -12.0);
-    if (CGRectContainsPoint(hitBounds, pt)) {
+    if (CGRectContainsPoint(CGRectInset(self.bounds, -12.0, -12.0), pt)) {
         [self setOn:!_on animated:YES];
         [self sendActionsForControlEvents:UIControlEventValueChanged];
     }
@@ -917,15 +915,37 @@ static UIImage *ds_hosted_menu_toggle_image(void) {
 @end
 
 @implementation DSGlassSlider
-+ (UIImage *)dsTrackImageWithColor:(UIColor *)color {
++ (UIImage *)dsMinTrackImage {
+    CGSize size = CGSizeMake(64.0, 5.0);
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef cg = ctx.CGContext;
+        UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height)
+                                                        cornerRadius:2.5];
+        [path addClip];
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        NSArray *colors = @[
+            (id)[UIColor colorWithRed:0.00 green:0.90 blue:0.72 alpha:1.0].CGColor,
+            (id)[UIColor colorWithRed:0.00 green:0.72 blue:1.00 alpha:1.0].CGColor
+        ];
+        CGFloat locs[2] = { 0.0, 1.0 };
+        CGGradientRef grad = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)colors, locs);
+        CGContextDrawLinearGradient(cg, grad, CGPointMake(0, 0), CGPointMake(size.width, 0), 0);
+        CGGradientRelease(grad);
+        CGColorSpaceRelease(cs);
+    }];
+    return [img resizableImageWithCapInsets:UIEdgeInsetsMake(0, 4, 0, 4)];
+}
+
++ (UIImage *)dsMaxTrackImage {
     CGSize size = CGSizeMake(12.0, 5.0);
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
     UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        (void)ctx;
         UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height)
                                                         cornerRadius:2.5];
-        [color setFill];
+        [[UIColor colorWithWhite:1.0 alpha:0.16] setFill];
         [path fill];
-        (void)ctx;
     }];
     return [img resizableImageWithCapInsets:UIEdgeInsetsMake(0, 4, 0, 4)];
 }
@@ -938,12 +958,10 @@ static UIImage *ds_hosted_menu_toggle_image(void) {
         UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
         thumb = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
             CGContextRef cg = ctx.CGContext;
-            CGRect outer = CGRectMake(1.0, 1.0, 14.0, 14.0);
-            CGContextSetFillColorWithColor(cg, [UIColor colorWithRed:0.22 green:0.78 blue:1.0 alpha:0.95].CGColor);
-            CGContextFillEllipseInRect(cg, outer);
-            CGRect inner = CGRectMake(3.5, 3.5, 9.0, 9.0);
+            CGContextSetFillColorWithColor(cg, [UIColor colorWithRed:0.00 green:0.88 blue:0.76 alpha:0.95].CGColor);
+            CGContextFillEllipseInRect(cg, CGRectMake(1.0, 1.0, 14.0, 14.0));
             CGContextSetFillColorWithColor(cg, UIColor.whiteColor.CGColor);
-            CGContextFillEllipseInRect(cg, inner);
+            CGContextFillEllipseInRect(cg, CGRectMake(3.5, 3.5, 9.0, 9.0));
         }];
     });
     return thumb;
@@ -956,8 +974,8 @@ static UIImage *ds_hosted_menu_toggle_image(void) {
         static UIImage *maxTrack = nil;
         static dispatch_once_t onceToken;
         dispatch_once(&onceToken, ^{
-            minTrack = [DSGlassSlider dsTrackImageWithColor:[UIColor colorWithRed:0.22 green:0.78 blue:1.0 alpha:0.95]];
-            maxTrack = [DSGlassSlider dsTrackImageWithColor:[UIColor colorWithWhite:1.0 alpha:0.24]];
+            minTrack = [DSGlassSlider dsMinTrackImage];
+            maxTrack = [DSGlassSlider dsMaxTrackImage];
         });
         [self setMinimumTrackImage:minTrack forState:UIControlStateNormal];
         [self setMaximumTrackImage:maxTrack forState:UIControlStateNormal];
@@ -975,59 +993,230 @@ static UIImage *ds_hosted_menu_toggle_image(void) {
 @end
 
 @interface DSGlassButton : UIButton
-@property (nonatomic, assign) BOOL dsGlassStyle;
 @end
 
 @implementation DSGlassButton
-- (instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        _dsGlassStyle = YES;
-        self.layer.masksToBounds = YES;
-    }
-    return self;
-}
-
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
-    [UIView animateWithDuration:highlighted ? 0.12 : 0.24
+    [UIView animateWithDuration:highlighted ? 0.11 : 0.24
                           delay:0.0
          usingSpringWithDamping:0.74
-          initialSpringVelocity:0.3
+          initialSpringVelocity:0.32
                         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                      animations:^{
         self.transform = highlighted ? CGAffineTransformMakeScale(0.93, 0.93)
                                      : CGAffineTransformIdentity;
-        self.alpha = highlighted ? 0.82 : 1.0;
+        self.alpha = highlighted ? 0.80 : 1.0;
     } completion:nil];
 }
 @end
 
-@interface DSGlassCardView : UIView
-@property (nonatomic, strong, readonly) UILabel *headerLabel;
-@property (nonatomic, strong, readonly) UIView *accentBar;
-- (instancetype)initWithTitle:(NSString *)title;
+// Interactive Bento Glass Tile (tap anywhere on the tile to toggle)
+@interface DSBentoToggleTile : UIControl
+@property (nonatomic, assign) BOOL on;
+@property (nonatomic, strong) UIColor *accentColor;
+- (instancetype)initWithTitle:(NSString *)title
+                     subtitle:(NSString *)subtitle
+                       symbol:(NSString *)symbolName
+                  accentColor:(UIColor *)accent;
+- (void)setOn:(BOOL)on animated:(BOOL)animated;
 @end
 
-@implementation DSGlassCardView
-- (instancetype)initWithTitle:(NSString *)title {
+@implementation DSBentoToggleTile {
+    UIView *_iconBadge;
+    UIImageView *_iconView;
+    UILabel *_titleLabel;
+    UILabel *_subtitleLabel;
+    UIView *_statusDot;
+}
+
+- (instancetype)initWithTitle:(NSString *)title
+                     subtitle:(NSString *)subtitle
+                       symbol:(NSString *)symbolName
+                  accentColor:(UIColor *)accent {
     self = [super initWithFrame:CGRectZero];
     if (self) {
-        self.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.075];
+        _accentColor = accent ?: [UIColor colorWithRed:0.00 green:0.88 blue:0.74 alpha:1.0];
         self.layer.cornerRadius = 13.0;
-        self.layer.borderWidth = 0.85;
-        self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.28].CGColor;
+        self.layer.borderWidth = 0.9;
         self.clipsToBounds = YES;
 
-        _accentBar = [[UIView alloc] initWithFrame:CGRectZero];
-        _accentBar.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.88];
-        _accentBar.layer.cornerRadius = 1.25;
-        [self addSubview:_accentBar];
+        _iconBadge = [[UIView alloc] initWithFrame:CGRectZero];
+        _iconBadge.userInteractionEnabled = NO;
+        _iconBadge.layer.cornerRadius = 8.0;
+        [self addSubview:_iconBadge];
+
+        _iconView = [[UIImageView alloc] initWithFrame:CGRectZero];
+        _iconView.userInteractionEnabled = NO;
+        _iconView.contentMode = UIViewContentModeCenter;
+        UIImage *sym = [UIImage systemImageNamed:symbolName];
+        if (sym) {
+            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration
+                configurationWithPointSize:12.0 weight:UIImageSymbolWeightSemibold];
+            _iconView.image = [[sym imageByApplyingSymbolConfiguration:cfg]
+                imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        }
+        [_iconBadge addSubview:_iconView];
+
+        _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _titleLabel.userInteractionEnabled = NO;
+        _titleLabel.text = title;
+        _titleLabel.textColor = UIColor.whiteColor;
+        _titleLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+        _titleLabel.adjustsFontSizeToFitWidth = YES;
+        _titleLabel.minimumScaleFactor = 0.80;
+        [self addSubview:_titleLabel];
+
+        if (subtitle.length > 0) {
+            _subtitleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+            _subtitleLabel.userInteractionEnabled = NO;
+            _subtitleLabel.text = subtitle;
+            _subtitleLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.62];
+            _subtitleLabel.font = [UIFont systemFontOfSize:9.2 weight:UIFontWeightMedium];
+            _subtitleLabel.adjustsFontSizeToFitWidth = YES;
+            _subtitleLabel.minimumScaleFactor = 0.78;
+            [self addSubview:_subtitleLabel];
+        }
+
+        _statusDot = [[UIView alloc] initWithFrame:CGRectZero];
+        _statusDot.userInteractionEnabled = NO;
+        _statusDot.layer.cornerRadius = 4.0;
+        _statusDot.layer.borderWidth = 1.0;
+        [self addSubview:_statusDot];
+
+        [self dsApplyAppearanceAnimated:NO];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = CGRectGetWidth(self.bounds);
+    CGFloat h = CGRectGetHeight(self.bounds);
+    if (w <= 1.0 || h <= 1.0) return;
+
+    CGFloat badgeSize = MIN(26.0, MAX(20.0, h - 12.0));
+    _iconBadge.frame = CGRectMake(8.0, (h - badgeSize) * 0.5, badgeSize, badgeSize);
+    _iconBadge.layer.cornerRadius = badgeSize * 0.32;
+    _iconView.frame = _iconBadge.bounds;
+
+    CGFloat dotSize = 8.0;
+    _statusDot.frame = CGRectMake(w - dotSize - 10.0, (h - dotSize) * 0.5, dotSize, dotSize);
+
+    CGFloat textX = CGRectGetMaxX(_iconBadge.frame) + 8.0;
+    CGFloat textW = MAX(20.0, CGRectGetMinX(_statusDot.frame) - textX - 6.0);
+    if (_subtitleLabel) {
+        CGFloat totalH = 26.0;
+        CGFloat topY = (h - totalH) * 0.5;
+        _titleLabel.frame = CGRectMake(textX, topY, textW, 14.0);
+        _subtitleLabel.frame = CGRectMake(textX, topY + 14.0, textW, 12.0);
+    } else {
+        _titleLabel.frame = CGRectMake(textX, 0.0, textW, h);
+    }
+}
+
+- (void)setOn:(BOOL)on {
+    [self setOn:on animated:NO];
+}
+
+- (void)setOn:(BOOL)on animated:(BOOL)animated {
+    if (_on == on) {
+        [self dsApplyAppearanceAnimated:NO];
+        return;
+    }
+    _on = on;
+    [self dsApplyAppearanceAnimated:animated];
+}
+
+- (void)dsApplyAppearanceAnimated:(BOOL)animated {
+    void (^updates)(void) = ^{
+        if (self->_on) {
+            self.backgroundColor = [self->_accentColor colorWithAlphaComponent:0.17];
+            self.layer.borderColor = [self->_accentColor colorWithAlphaComponent:0.62].CGColor;
+            self->_iconBadge.backgroundColor = [self->_accentColor colorWithAlphaComponent:0.26];
+            self->_iconView.tintColor = self->_accentColor;
+            self->_titleLabel.textColor = UIColor.whiteColor;
+            self->_statusDot.backgroundColor = self->_accentColor;
+            self->_statusDot.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.65].CGColor;
+        } else {
+            self.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.055];
+            self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.15].CGColor;
+            self->_iconBadge.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+            self->_iconView.tintColor = [UIColor colorWithWhite:1.0 alpha:0.62];
+            self->_titleLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.78];
+            self->_statusDot.backgroundColor = UIColor.clearColor;
+            self->_statusDot.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.28].CGColor;
+        }
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.24
+                              delay:0.0
+             usingSpringWithDamping:0.80
+              initialSpringVelocity:0.3
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:updates
+                         completion:nil];
+    } else {
+        updates();
+    }
+}
+
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    (void)touch; (void)event;
+    [UIView animateWithDuration:0.11
+                          delay:0.0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        self.transform = CGAffineTransformMakeScale(0.95, 0.95);
+    } completion:nil];
+    return YES;
+}
+
+- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    (void)event;
+    CGPoint pt = [touch locationInView:self];
+    if (CGRectContainsPoint(CGRectInset(self.bounds, -8.0, -8.0), pt)) {
+        [self setOn:!_on animated:YES];
+        [self sendActionsForControlEvents:UIControlEventValueChanged];
+    }
+    [UIView animateWithDuration:0.22
+                          delay:0.0
+         usingSpringWithDamping:0.74
+          initialSpringVelocity:0.35
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        self.transform = CGAffineTransformIdentity;
+    } completion:nil];
+}
+
+- (void)cancelTrackingWithEvent:(UIEvent *)event {
+    (void)event;
+    [UIView animateWithDuration:0.18 animations:^{
+        self.transform = CGAffineTransformIdentity;
+    }];
+}
+@end
+
+// Clean Obsidian Prism Card (tracked uppercase micro-header, no copied side bars)
+@interface DSPrismCardView : UIView
+@property (nonatomic, strong, readonly) UILabel *headerLabel;
+- (instancetype)initWithHeader:(NSString *)header;
+@end
+
+@implementation DSPrismCardView
+- (instancetype)initWithHeader:(NSString *)header {
+    self = [super initWithFrame:CGRectZero];
+    if (self) {
+        self.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.055];
+        self.layer.cornerRadius = 14.0;
+        self.layer.borderWidth = 0.85;
+        self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
+        self.clipsToBounds = YES;
 
         _headerLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-        _headerLabel.text = title;
-        _headerLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.95];
-        _headerLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
+        _headerLabel.text = header;
+        _headerLabel.textColor = [UIColor colorWithRed:0.36 green:0.94 blue:0.84 alpha:0.90];
+        _headerLabel.font = [UIFont systemFontOfSize:9.5 weight:UIFontWeightBold];
         [self addSubview:_headerLabel];
     }
     return self;
@@ -1035,8 +1224,7 @@ static UIImage *ds_hosted_menu_toggle_image(void) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    _accentBar.frame = CGRectMake(11.0, 9.5, 2.5, 12.0);
-    _headerLabel.frame = CGRectMake(19.0, 7.0, MAX(0.0, CGRectGetWidth(self.bounds) - 28.0), 17.0);
+    _headerLabel.frame = CGRectMake(11.0, 8.0, MAX(0.0, CGRectGetWidth(self.bounds) - 22.0), 13.0);
 }
 @end
 
@@ -1094,116 +1282,84 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     UIView *_panelView;
     UIView *_panelGlassView;
     UIVisualEffectView *_blurView;
-    CAGradientLayer *_glassTintLayer;
-    CAGradientLayer *_glassSheenLayer;
+    CAGradientLayer *_obsidianTintLayer;
+    CAGradientLayer *_specularRimLayer;
 
-    // Header
+    // Top Header Bar (brand left + floating segmented dock center + circular actions right)
     UIView *_headerView;
-    UIView *_badgeView;
-    CAGradientLayer *_badgeGradientLayer;
-    UIImageView *_badgeIconView;
-    UILabel *_titleLabel;
-    UILabel *_subtitleLabel;
-    DSGlassButton *_settingsShortcutButton;
+    UIView *_brandEmblem;
+    CAGradientLayer *_brandGradient;
+    UIImageView *_brandIcon;
+    UILabel *_brandTitleLabel;
+    UIView *_liveDot;
+    UIView *_headerDivider;
+
+    UIView *_dockTrack;
+    UIView *_dockIndicator;
+    CAGradientLayer *_dockIndicatorGradient;
+    NSArray<DSGlassButton *> *_dockButtons;
+
+    DSGlassButton *_quickStreamerButton;
     DSGlassButton *_closeButton;
 
-    // Left vertical rail
-    UIView *_railView;
-    UIView *_railIndicator;
-    CAGradientLayer *_railIndicatorGradient;
-    UIView *_railActiveBar;
-    NSArray<DSGlassButton *> *_railButtons;
-    NSArray<UIImageView *> *_railIconViews;
-    NSArray<UILabel *> *_railTitleLabels;
-    DSGlassButton *_railCollapseButton;
-    BOOL _railExpanded;
-
-    // Top sub-tab pill bar (shown on ESP tab, hidden on Aimbot/Other like reference)
-    UIView *_subTabBar;
-    UIView *_subTabIndicator;
-    CAGradientLayer *_subTabIndicatorGradient;
-    NSArray<DSGlassButton *> *_subTabButtons;
-
-    // Page container (6 pages: mainTab * 2 + subTab)
+    // Page viewport (3 pages: 0 = ESP, 1 = AIM, 2 = SYS)
     UIView *_pageViewport;
     NSArray<UIView *> *_pages;
-    NSInteger _activeMainTab;
-    NSInteger _activeSubTab;
+    NSInteger _activeTab;
 
-    // Footer
+    // Bottom status bar
     UILabel *_footerLeftLabel;
     UILabel *_footerStatusLabel;
 
-    // Floating toggle button
+    // Floating toggle orb
     DSGlassButton *_toggleButton;
     UIVisualEffectView *_toggleBlurView;
 
-    // Page 0 (ESP -> Player)
-    DSGlassCardView *_espSwitchCard;
-    DSGlassCardView *_espExtraCard;
-    DSGlassCardView *_espLegendCard;
-    NSArray<UILabel *> *_espLeftLabels;
-    NSArray<DSGlassSwitch *> *_espLeftSwitches;
-    NSArray<UIView *> *_espLeftDividers;
-    NSArray<UILabel *> *_espRightLabels;
-    NSArray<DSGlassSwitch *> *_espRightSwitches;
-    NSArray<UIView *> *_espRightDividers;
-    UILabel *_legendLabel;
-
-    // Individual switch refs for persistence & sync
+    // ---- Page 0: ESP Bento Grid ----
+    UIView *_espMasterBanner;
+    UILabel *_espMasterTitle;
+    UILabel *_espMasterSubtitle;
     DSGlassSwitch *_espSwitch;
-    DSGlassSwitch *_boxSwitch;
-    DSGlassSwitch *_lineSwitch;
-    DSGlassSwitch *_skeletonSwitch;
-    DSGlassSwitch *_healthSwitch;
-    DSGlassSwitch *_nameDistSwitch;
-    DSGlassSwitch *_weaponSwitch;
-    DSGlassSwitch *_botsSwitch;
+    DSBentoToggleTile *_boxTile;
+    DSBentoToggleTile *_lineTile;
+    DSBentoToggleTile *_skeletonTile;
+    DSBentoToggleTile *_healthTile;
+    DSBentoToggleTile *_nameDistTile;
+    DSBentoToggleTile *_weaponTile;
+    DSBentoToggleTile *_botsTile;
+    DSGlassButton *_espAllToggleButton;
+    NSArray<UIView *> *_espGridTiles;
 
-    // Page 1 (ESP -> Status)
-    DSGlassCardView *_espStatusCard;
-    DSGlassCardView *_espQuickCard;
-    UILabel *_espStatusLabel;
-    DSGlassButton *_espAllOnButton;
-    DSGlassButton *_espAllOffButton;
+    // ---- Page 1: AIM Split Dashboard ----
+    DSBentoToggleTile *_aimbotTile;
+    DSBentoToggleTile *_showFovTile;
+    DSPrismCardView *_aimPresetsCard;
+    NSArray<DSGlassButton *> *_presetChipButtons;
+    NSInteger _selectedPresetIdx;
 
-    // Page 2 (Aimbot)
-    DSGlassCardView *_aimSwitchCard;
-    DSGlassCardView *_aimSliderCard;
-    DSGlassCardView *_aimItemsCard;
-    UILabel *_aimbotLabel;
-    DSGlassSwitch *_aimbotSwitch;
-    UIView *_aimSwitchDivider;
-    UILabel *_showFovLabel;
-    DSGlassSwitch *_showFovSwitch;
-    UILabel *_aimHintLabel;
-    UILabel *_fovTitleLabel;
-    UILabel *_fovValueLabel;
-    DSGlassSlider *_fovSlider;
+    DSPrismCardView *_aimCalibrationCard;
     UILabel *_speedTitleLabel;
-    UILabel *_speedValueLabel;
+    UILabel *_speedBadgeLabel;
     DSGlassSlider *_speedSlider;
+    UILabel *_fovTitleLabel;
+    UILabel *_fovBadgeLabel;
+    DSGlassSlider *_fovSlider;
     UILabel *_headTitleLabel;
-    UILabel *_headValueLabel;
+    UILabel *_headBadgeLabel;
     DSGlassSlider *_headRateSlider;
-    UILabel *_presetRowLabel;
-    DSGlassButton *_presetCycleButton;
-    NSInteger _aimPresetIndex;
 
-    // Page 4 (Other / Settings)
-    DSGlassCardView *_streamerCard;
-    UILabel *_streamerLabel;
-    DSGlassSwitch *_streamerSwitch;
-    DSGlassCardView *_sysStatusCard;
-    DSGlassCardView *_sysQuickCard;
-    DSGlassCardView *_sysActionsCard;
+    // ---- Page 2: SYS Control Center ----
+    DSBentoToggleTile *_streamerTile;
+    DSPrismCardView *_telemetryCard;
     UILabel *_statusLabel;
-    DSGlassButton *_sysEspOnButton;
-    DSGlassButton *_sysEspOffButton;
+    DSPrismCardView *_quickEspCard;
+    DSGlassButton *_sysAllOnButton;
+    DSGlassButton *_sysAllOffButton;
+    DSPrismCardView *_menuActionsCard;
     DSGlassButton *_resetButton;
     DSGlassButton *_hideMenuButton;
 
-    // State & anchors
+    // Anchors & orientation state
     CGPoint _buttonAnchorUnit;
     CGPoint _panelAnchorUnit;
     CGPoint _dragStartAnchor;
@@ -1222,14 +1378,15 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     return [img imageByApplyingSymbolConfiguration:cfg];
 }
 
-- (DSGlassButton *)dsMakeIconGlassButton:(NSString *)symbolName action:(SEL)action {
+- (DSGlassButton *)dsMakeCircleGlassButton:(NSString *)symbolName action:(SEL)action {
     DSGlassButton *btn = [DSGlassButton buttonWithType:UIButtonTypeCustom];
-    btn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
-    btn.layer.cornerRadius = 9.0;
+    btn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.09];
+    btn.layer.cornerRadius = 14.0;
+    btn.layer.masksToBounds = YES;
     btn.layer.borderWidth = 0.85;
-    btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.32].CGColor;
+    btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
     btn.tintColor = UIColor.whiteColor;
-    UIImage *img = [self dsSymbol:symbolName size:12.5 weight:UIImageSymbolWeightSemibold];
+    UIImage *img = [self dsSymbol:symbolName size:12.0 weight:UIImageSymbolWeightSemibold];
     if (img) {
         [btn setImage:[img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]
              forState:UIControlStateNormal];
@@ -1238,44 +1395,32 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     return btn;
 }
 
-- (DSGlassButton *)dsMakeActionGlassButton:(NSString *)title
-                                    accent:(UIColor *)accent
-                                    action:(SEL)action {
+- (DSGlassButton *)dsMakePillButton:(NSString *)title accent:(UIColor *)accent action:(SEL)action {
     DSGlassButton *btn = [DSGlassButton buttonWithType:UIButtonTypeCustom];
     [btn setTitle:title forState:UIControlStateNormal];
     [btn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    btn.titleLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
-    btn.backgroundColor = accent ?: [UIColor colorWithWhite:1.0 alpha:0.13];
-    btn.layer.cornerRadius = 9.0;
+    btn.titleLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+    btn.backgroundColor = accent ?: [UIColor colorWithWhite:1.0 alpha:0.09];
+    btn.layer.cornerRadius = 10.0;
+    btn.layer.masksToBounds = YES;
     btn.layer.borderWidth = 0.85;
-    btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.34].CGColor;
+    btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.20].CGColor;
     [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return btn;
 }
 
-- (UILabel *)dsMakeRowLabel:(NSString *)text inView:(UIView *)parent {
-    UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
-    label.text = text;
-    label.textColor = [UIColor colorWithWhite:1.0 alpha:0.92];
-    label.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium];
-    label.adjustsFontSizeToFitWidth = YES;
-    label.minimumScaleFactor = 0.82;
-    [parent addSubview:label];
-    return label;
-}
-
-- (DSGlassSwitch *)dsMakeRowSwitch:(SEL)action inView:(UIView *)parent {
-    DSGlassSwitch *sw = [[DSGlassSwitch alloc] initWithFrame:CGRectZero];
-    [sw addTarget:self action:action forControlEvents:UIControlEventValueChanged];
-    [parent addSubview:sw];
-    return sw;
-}
-
-- (UIView *)dsMakeDividerInView:(UIView *)parent {
-    UIView *div = [[UIView alloc] initWithFrame:CGRectZero];
-    div.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.11];
-    [parent addSubview:div];
-    return div;
+- (UILabel *)dsMakeValueBadgeInView:(UIView *)parent {
+    UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectZero];
+    lbl.textAlignment = NSTextAlignmentCenter;
+    lbl.textColor = [UIColor colorWithRed:0.45 green:0.98 blue:0.88 alpha:1.0];
+    lbl.font = [UIFont monospacedDigitSystemFontOfSize:10.5 weight:UIFontWeightBold];
+    lbl.backgroundColor = [UIColor colorWithRed:0.00 green:0.85 blue:0.72 alpha:0.16];
+    lbl.layer.cornerRadius = 7.0;
+    lbl.layer.masksToBounds = YES;
+    lbl.layer.borderWidth = 0.7;
+    lbl.layer.borderColor = [UIColor colorWithRed:0.00 green:0.88 blue:0.74 alpha:0.42].CGColor;
+    [parent addSubview:lbl];
+    return lbl;
 }
 
 - (void)loadView {
@@ -1288,51 +1433,55 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _contentView.backgroundColor = UIColor.clearColor;
     [self.view addSubview:_contentView];
 
-    // Outer shadow shell
+    UIColor *mintAccent = [UIColor colorWithRed:0.00 green:0.88 blue:0.74 alpha:1.0];
+    UIColor *cyanAccent = [UIColor colorWithRed:0.05 green:0.76 blue:1.00 alpha:1.0];
+    UIColor *amberAccent = [UIColor colorWithRed:1.00 green:0.74 blue:0.20 alpha:1.0];
+
+    // Shadow shell
     _panelView = [[UIView alloc] initWithFrame:CGRectZero];
     _panelView.backgroundColor = UIColor.clearColor;
     _panelView.layer.shadowColor = UIColor.blackColor.CGColor;
-    _panelView.layer.shadowOpacity = 0.38f;
-    _panelView.layer.shadowRadius = 18.0f;
-    _panelView.layer.shadowOffset = CGSizeMake(0.0, 8.0);
+    _panelView.layer.shadowOpacity = 0.48f;
+    _panelView.layer.shadowRadius = 22.0f;
+    _panelView.layer.shadowOffset = CGSizeMake(0.0, 10.0);
     [_contentView addSubview:_panelView];
 
-    // Liquid Glass clipped surface
+    // Obsidian Liquid Glass container
     _panelGlassView = [[UIView alloc] initWithFrame:CGRectZero];
-    _panelGlassView.backgroundColor = [UIColor colorWithRed:0.10 green:0.08 blue:0.18 alpha:0.28];
-    _panelGlassView.layer.cornerRadius = 20.0;
+    _panelGlassView.backgroundColor = [UIColor colorWithRed:0.04 green:0.07 blue:0.11 alpha:0.52];
+    _panelGlassView.layer.cornerRadius = 22.0;
     _panelGlassView.layer.masksToBounds = YES;
-    _panelGlassView.layer.borderWidth = 1.1;
-    _panelGlassView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.38].CGColor;
+    _panelGlassView.layer.borderWidth = 1.05;
+    _panelGlassView.layer.borderColor = [UIColor colorWithRed:0.72 green:0.96 blue:1.00 alpha:0.26].CGColor;
     [_panelView addSubview:_panelGlassView];
 
-    UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark];
-    _blurView = [[UIVisualEffectView alloc] initWithEffect:blur];
+    _blurView = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
     _blurView.userInteractionEnabled = NO;
     [_panelGlassView addSubview:_blurView];
 
-    _glassTintLayer = [CAGradientLayer layer];
-    _glassTintLayer.colors = @[
-        (id)[UIColor colorWithRed:0.86 green:0.56 blue:0.88 alpha:0.20].CGColor,
-        (id)[UIColor colorWithRed:0.44 green:0.48 blue:0.96 alpha:0.18].CGColor,
-        (id)[UIColor colorWithRed:0.26 green:0.20 blue:0.52 alpha:0.24].CGColor
+    _obsidianTintLayer = [CAGradientLayer layer];
+    _obsidianTintLayer.colors = @[
+        (id)[UIColor colorWithRed:0.03 green:0.14 blue:0.18 alpha:0.34].CGColor,
+        (id)[UIColor colorWithRed:0.04 green:0.07 blue:0.13 alpha:0.42].CGColor,
+        (id)[UIColor colorWithRed:0.02 green:0.10 blue:0.16 alpha:0.38].CGColor
     ];
-    _glassTintLayer.startPoint = CGPointMake(0.0, 0.0);
-    _glassTintLayer.endPoint = CGPointMake(1.0, 1.0);
-    [_panelGlassView.layer addSublayer:_glassTintLayer];
+    _obsidianTintLayer.startPoint = CGPointMake(0.0, 0.0);
+    _obsidianTintLayer.endPoint = CGPointMake(1.0, 1.0);
+    [_panelGlassView.layer addSublayer:_obsidianTintLayer];
 
-    _glassSheenLayer = [CAGradientLayer layer];
-    _glassSheenLayer.colors = @[
-        (id)[UIColor colorWithWhite:1.0 alpha:0.20].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.04].CGColor,
+    _specularRimLayer = [CAGradientLayer layer];
+    _specularRimLayer.colors = @[
+        (id)[UIColor colorWithRed:0.75 green:0.98 blue:1.0 alpha:0.16].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.02].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:0.00].CGColor
     ];
-    _glassSheenLayer.locations = @[@0.0, @0.18, @0.42];
-    _glassSheenLayer.startPoint = CGPointMake(0.5, 0.0);
-    _glassSheenLayer.endPoint = CGPointMake(0.5, 1.0);
-    [_panelGlassView.layer addSublayer:_glassSheenLayer];
+    _specularRimLayer.locations = @[@0.0, @0.16, @0.38];
+    _specularRimLayer.startPoint = CGPointMake(0.5, 0.0);
+    _specularRimLayer.endPoint = CGPointMake(0.5, 1.0);
+    [_panelGlassView.layer addSublayer:_specularRimLayer];
 
-    // Header (draggable)
+    // ---- Top Header Bar (draggable) ----
     _headerView = [[UIView alloc] initWithFrame:CGRectZero];
     _headerView.backgroundColor = UIColor.clearColor;
     UIPanGestureRecognizer *headerPan = [[UIPanGestureRecognizer alloc]
@@ -1340,161 +1489,95 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [_headerView addGestureRecognizer:headerPan];
     [_panelGlassView addSubview:_headerView];
 
-    _badgeView = [[UIView alloc] initWithFrame:CGRectZero];
-    _badgeView.layer.cornerRadius = 8.5;
-    _badgeView.layer.masksToBounds = YES;
-    _badgeView.layer.borderWidth = 0.9;
-    _badgeView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
-    _badgeGradientLayer = [CAGradientLayer layer];
-    _badgeGradientLayer.colors = @[
-        (id)[UIColor colorWithRed:0.20 green:0.80 blue:1.00 alpha:0.95].CGColor,
-        (id)[UIColor colorWithRed:0.15 green:0.46 blue:0.96 alpha:0.95].CGColor
+    _brandEmblem = [[UIView alloc] initWithFrame:CGRectZero];
+    _brandEmblem.layer.cornerRadius = 9.0;
+    _brandEmblem.layer.masksToBounds = YES;
+    _brandEmblem.layer.borderWidth = 0.8;
+    _brandEmblem.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.45].CGColor;
+    _brandGradient = [CAGradientLayer layer];
+    _brandGradient.colors = @[
+        (id)[UIColor colorWithRed:0.00 green:0.90 blue:0.72 alpha:0.95].CGColor,
+        (id)[UIColor colorWithRed:0.00 green:0.62 blue:0.96 alpha:0.95].CGColor
     ];
-    _badgeGradientLayer.startPoint = CGPointMake(0.0, 0.0);
-    _badgeGradientLayer.endPoint = CGPointMake(1.0, 1.0);
-    [_badgeView.layer addSublayer:_badgeGradientLayer];
-    _badgeIconView = [[UIImageView alloc] initWithImage:[self dsSymbol:@"flame.fill" size:14.0 weight:UIImageSymbolWeightBold]];
-    _badgeIconView.tintColor = UIColor.whiteColor;
-    _badgeIconView.contentMode = UIViewContentModeCenter;
-    [_badgeView addSubview:_badgeIconView];
-    [_headerView addSubview:_badgeView];
+    _brandGradient.startPoint = CGPointMake(0.0, 0.0);
+    _brandGradient.endPoint = CGPointMake(1.0, 1.0);
+    [_brandEmblem.layer addSublayer:_brandGradient];
+    _brandIcon = [[UIImageView alloc] initWithImage:[self dsSymbol:@"bolt.fill" size:13.0 weight:UIImageSymbolWeightBold]];
+    _brandIcon.tintColor = UIColor.whiteColor;
+    _brandIcon.contentMode = UIViewContentModeCenter;
+    [_brandEmblem addSubview:_brandIcon];
+    [_headerView addSubview:_brandEmblem];
 
-    _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _titleLabel.text = @"DarkFF";
-    _titleLabel.textColor = UIColor.whiteColor;
-    _titleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightBold];
-    [_headerView addSubview:_titleLabel];
+    _brandTitleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _brandTitleLabel.text = @"DARKFF";
+    _brandTitleLabel.textColor = UIColor.whiteColor;
+    _brandTitleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightHeavy];
+    [_headerView addSubview:_brandTitleLabel];
 
-    _subtitleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _subtitleLabel.text = @"Enjoy the game!";
-    _subtitleLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.78];
-    _subtitleLabel.font = [UIFont systemFontOfSize:10.0 weight:UIFontWeightMedium];
-    [_headerView addSubview:_subtitleLabel];
+    _liveDot = [[UIView alloc] initWithFrame:CGRectZero];
+    _liveDot.backgroundColor = mintAccent;
+    _liveDot.layer.cornerRadius = 3.0;
+    [_headerView addSubview:_liveDot];
 
-    _settingsShortcutButton = [self dsMakeIconGlassButton:@"gearshape.fill"
-                                                   action:@selector(dsSettingsShortcutTapped:)];
-    [_headerView addSubview:_settingsShortcutButton];
+    // Floating Center Segmented Glass Dock
+    _dockTrack = [[UIView alloc] initWithFrame:CGRectZero];
+    _dockTrack.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.065];
+    _dockTrack.layer.cornerRadius = 14.0;
+    _dockTrack.layer.borderWidth = 0.85;
+    _dockTrack.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.18].CGColor;
+    _dockTrack.clipsToBounds = YES;
+    [_headerView addSubview:_dockTrack];
 
-    _closeButton = [self dsMakeIconGlassButton:@"xmark" action:@selector(dsCloseTapped:)];
-    [_headerView addSubview:_closeButton];
-
-    // Left vertical icon rail (expandable via > / < button)
-    _railView = [[UIView alloc] initWithFrame:CGRectZero];
-    _railView.backgroundColor = UIColor.clearColor;
-    _railView.clipsToBounds = YES;
-    [_panelGlassView addSubview:_railView];
-
-    _railIndicator = [[UIView alloc] initWithFrame:CGRectZero];
-    _railIndicator.layer.cornerRadius = 10.5;
-    _railIndicator.layer.masksToBounds = YES;
-    _railIndicator.layer.borderWidth = 1.0;
-    _railIndicator.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.65].CGColor;
-    _railIndicatorGradient = [CAGradientLayer layer];
-    _railIndicatorGradient.colors = @[
-        (id)[UIColor colorWithRed:0.95 green:0.46 blue:0.76 alpha:0.62].CGColor,
-        (id)[UIColor colorWithRed:0.62 green:0.44 blue:0.94 alpha:0.52].CGColor
+    _dockIndicator = [[UIView alloc] initWithFrame:CGRectZero];
+    _dockIndicator.layer.cornerRadius = 11.5;
+    _dockIndicator.layer.masksToBounds = YES;
+    _dockIndicator.layer.borderWidth = 0.9;
+    _dockIndicator.layer.borderColor = [UIColor colorWithRed:0.65 green:1.0 blue:0.94 alpha:0.65].CGColor;
+    _dockIndicatorGradient = [CAGradientLayer layer];
+    _dockIndicatorGradient.colors = @[
+        (id)[UIColor colorWithRed:0.00 green:0.86 blue:0.72 alpha:0.42].CGColor,
+        (id)[UIColor colorWithRed:0.00 green:0.66 blue:0.96 alpha:0.38].CGColor
     ];
-    _railIndicatorGradient.startPoint = CGPointMake(0.0, 0.0);
-    _railIndicatorGradient.endPoint = CGPointMake(1.0, 1.0);
-    [_railIndicator.layer addSublayer:_railIndicatorGradient];
-    [_railView addSubview:_railIndicator];
+    _dockIndicatorGradient.startPoint = CGPointMake(0.0, 0.5);
+    _dockIndicatorGradient.endPoint = CGPointMake(1.0, 0.5);
+    [_dockIndicator.layer addSublayer:_dockIndicatorGradient];
+    [_dockTrack addSubview:_dockIndicator];
 
-    _railActiveBar = [[UIView alloc] initWithFrame:CGRectZero];
-    _railActiveBar.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.95];
-    _railActiveBar.layer.cornerRadius = 1.25;
-    _railActiveBar.alpha = 0.0;
-    [_railView addSubview:_railActiveBar];
-
-    NSArray<NSString *> *railIcons = @[@"eye.fill", @"scope", @"slider.horizontal.3"];
-    NSArray<NSString *> *railNames = @[@"Esp", @"Aimbot", @"Other"];
-    NSMutableArray<DSGlassButton *> *railBtns = [NSMutableArray arrayWithCapacity:railIcons.count];
-    NSMutableArray<UIImageView *> *railIconViews = [NSMutableArray arrayWithCapacity:railIcons.count];
-    NSMutableArray<UILabel *> *railTitleLabels = [NSMutableArray arrayWithCapacity:railIcons.count];
-    for (NSUInteger i = 0; i < railIcons.count; i++) {
+    NSArray<NSString *> *dockTitles = @[@"ESP", @"AIM", @"SYS"];
+    NSMutableArray<DSGlassButton *> *dockBtns = [NSMutableArray arrayWithCapacity:3];
+    for (NSUInteger i = 0; i < dockTitles.count; i++) {
         DSGlassButton *btn = [DSGlassButton buttonWithType:UIButtonTypeCustom];
         btn.tag = (NSInteger)i;
         btn.backgroundColor = UIColor.clearColor;
-        [btn addTarget:self action:@selector(dsRailTabTapped:)
-             forControlEvents:UIControlEventTouchUpInside];
-
-        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectZero];
-        iv.userInteractionEnabled = NO;
-        iv.contentMode = UIViewContentModeCenter;
-        iv.tintColor = UIColor.whiteColor;
-        UIImage *icon = [self dsSymbol:railIcons[i] size:14.5 weight:UIImageSymbolWeightSemibold];
-        if (icon) {
-            iv.image = [icon imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-        }
-        [btn addSubview:iv];
-
-        UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectZero];
-        lbl.userInteractionEnabled = NO;
-        lbl.text = railNames[i];
-        lbl.textColor = UIColor.whiteColor;
-        lbl.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
-        lbl.alpha = 0.0;
-        [btn addSubview:lbl];
-
-        [_railView addSubview:btn];
-        [railBtns addObject:btn];
-        [railIconViews addObject:iv];
-        [railTitleLabels addObject:lbl];
-    }
-    _railButtons = railBtns;
-    _railIconViews = railIconViews;
-    _railTitleLabels = railTitleLabels;
-    _railExpanded = NO;
-
-    _railCollapseButton = [self dsMakeIconGlassButton:@"chevron.right"
-                                               action:@selector(dsToggleRailExpanded:)];
-    [_railView addSubview:_railCollapseButton];
-
-    // Top sub-tab pill bar (visible on ESP tab)
-    _subTabBar = [[UIView alloc] initWithFrame:CGRectZero];
-    _subTabBar.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.075];
-    _subTabBar.layer.cornerRadius = 10.0;
-    _subTabBar.layer.borderWidth = 0.85;
-    _subTabBar.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.28].CGColor;
-    _subTabBar.clipsToBounds = YES;
-    [_panelGlassView addSubview:_subTabBar];
-
-    _subTabIndicator = [[UIView alloc] initWithFrame:CGRectZero];
-    _subTabIndicator.layer.cornerRadius = 8.0;
-    _subTabIndicator.layer.masksToBounds = YES;
-    _subTabIndicator.layer.borderWidth = 0.95;
-    _subTabIndicator.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.68].CGColor;
-    _subTabIndicatorGradient = [CAGradientLayer layer];
-    _subTabIndicatorGradient.colors = @[
-        (id)[UIColor colorWithRed:0.93 green:0.44 blue:0.74 alpha:0.62].CGColor,
-        (id)[UIColor colorWithRed:0.94 green:0.62 blue:0.56 alpha:0.52].CGColor
-    ];
-    _subTabIndicatorGradient.startPoint = CGPointMake(0.0, 0.5);
-    _subTabIndicatorGradient.endPoint = CGPointMake(1.0, 0.5);
-    [_subTabIndicator.layer addSublayer:_subTabIndicatorGradient];
-    [_subTabBar addSubview:_subTabIndicator];
-
-    NSMutableArray<DSGlassButton *> *subBtns = [NSMutableArray arrayWithCapacity:2];
-    for (NSInteger i = 0; i < 2; i++) {
-        DSGlassButton *btn = [DSGlassButton buttonWithType:UIButtonTypeCustom];
-        btn.tag = i;
-        btn.backgroundColor = UIColor.clearColor;
+        [btn setTitle:dockTitles[i] forState:UIControlStateNormal];
         [btn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        btn.titleLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
-        [btn addTarget:self action:@selector(dsSubTabTapped:)
+        btn.titleLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightBold];
+        [btn addTarget:self action:@selector(dsDockTabTapped:)
              forControlEvents:UIControlEventTouchUpInside];
-        [_subTabBar addSubview:btn];
-        [subBtns addObject:btn];
+        [_dockTrack addSubview:btn];
+        [dockBtns addObject:btn];
     }
-    _subTabButtons = subBtns;
+    _dockButtons = dockBtns;
 
-    // Page viewport & pages (0: ESP Player, 1: ESP Status, 2: Aimbot, 3: unused, 4: Other, 5: unused)
+    _quickStreamerButton = [self dsMakeCircleGlassButton:@"eye.slash.fill"
+                                                  action:@selector(dsQuickStreamerTapped:)];
+    [_headerView addSubview:_quickStreamerButton];
+
+    _closeButton = [self dsMakeCircleGlassButton:@"xmark" action:@selector(dsCloseTapped:)];
+    [_headerView addSubview:_closeButton];
+
+    _headerDivider = [[UIView alloc] initWithFrame:CGRectZero];
+    _headerDivider.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    [_panelGlassView addSubview:_headerDivider];
+
+    // ---- Page Viewport (3 Pages) ----
     _pageViewport = [[UIView alloc] initWithFrame:CGRectZero];
     _pageViewport.backgroundColor = UIColor.clearColor;
     _pageViewport.clipsToBounds = YES;
     [_panelGlassView addSubview:_pageViewport];
 
-    NSMutableArray<UIView *> *pages = [NSMutableArray arrayWithCapacity:6];
-    for (NSInteger i = 0; i < 6; i++) {
+    NSMutableArray<UIView *> *pages = [NSMutableArray arrayWithCapacity:3];
+    for (NSInteger i = 0; i < 3; i++) {
         UIView *p = [[UIView alloc] initWithFrame:CGRectZero];
         p.backgroundColor = UIColor.clearColor;
         p.hidden = (i != 0);
@@ -1504,210 +1587,203 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     }
     _pages = pages;
 
-    // ---- Page 0: ESP -> Player ----
+    // ======== Page 0: ESP Bento Grid ========
     UIView *p0 = _pages[0];
-    _espSwitchCard = [[DSGlassCardView alloc] initWithTitle:@"Switch"];
-    [p0 addSubview:_espSwitchCard];
-    _espExtraCard = [[DSGlassCardView alloc] initWithTitle:@"Filter & Info"];
-    [p0 addSubview:_espExtraCard];
-    _espLegendCard = [[DSGlassCardView alloc] initWithTitle:@"Colors"];
-    [p0 addSubview:_espLegendCard];
+    _espMasterBanner = [[UIView alloc] initWithFrame:CGRectZero];
+    _espMasterBanner.backgroundColor = [UIColor colorWithRed:0.00 green:0.86 blue:0.72 alpha:0.11];
+    _espMasterBanner.layer.cornerRadius = 14.0;
+    _espMasterBanner.layer.borderWidth = 0.9;
+    _espMasterBanner.layer.borderColor = [UIColor colorWithRed:0.00 green:0.88 blue:0.74 alpha:0.38].CGColor;
+    [p0 addSubview:_espMasterBanner];
 
-    UILabel *lEsp = [self dsMakeRowLabel:@"Enable ESP" inView:_espSwitchCard];
-    _espSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_espSwitchCard];
-    UILabel *lLine = [self dsMakeRowLabel:@"Line ESP" inView:_espSwitchCard];
-    _lineSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_espSwitchCard];
-    UILabel *lBox = [self dsMakeRowLabel:@"Box ESP" inView:_espSwitchCard];
-    _boxSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_espSwitchCard];
-    UILabel *lSkel = [self dsMakeRowLabel:@"Bone ESP" inView:_espSwitchCard];
-    _skeletonSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_espSwitchCard];
-    UILabel *lHp = [self dsMakeRowLabel:@"Health Bar" inView:_espSwitchCard];
-    _healthSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_espSwitchCard];
-    _espLeftLabels = @[lEsp, lLine, lBox, lSkel, lHp];
-    _espLeftSwitches = @[_espSwitch, _lineSwitch, _boxSwitch, _skeletonSwitch, _healthSwitch];
-    NSMutableArray<UIView *> *leftDivs = [NSMutableArray array];
-    for (NSUInteger i = 0; i + 1 < _espLeftLabels.count; i++) {
-        [leftDivs addObject:[self dsMakeDividerInView:_espSwitchCard]];
+    _espMasterTitle = [[UILabel alloc] initWithFrame:CGRectZero];
+    _espMasterTitle.text = @"ESP OVERLAY";
+    _espMasterTitle.textColor = UIColor.whiteColor;
+    _espMasterTitle.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightBold];
+    [_espMasterBanner addSubview:_espMasterTitle];
+
+    _espMasterSubtitle = [[UILabel alloc] initWithFrame:CGRectZero];
+    _espMasterSubtitle.text = @"Red: Standing  •  Yellow: Knocked  •  Cyan: Bot";
+    _espMasterSubtitle.textColor = [UIColor colorWithWhite:1.0 alpha:0.66];
+    _espMasterSubtitle.font = [UIFont systemFontOfSize:9.5 weight:UIFontWeightMedium];
+    _espMasterSubtitle.adjustsFontSizeToFitWidth = YES;
+    _espMasterSubtitle.minimumScaleFactor = 0.75;
+    [_espMasterBanner addSubview:_espMasterSubtitle];
+
+    _espSwitch = [[DSGlassSwitch alloc] initWithFrame:CGRectZero];
+    [_espSwitch addTarget:self action:@selector(dsSettingChanged:)
+         forControlEvents:UIControlEventValueChanged];
+    [_espMasterBanner addSubview:_espSwitch];
+
+    _boxTile = [[DSBentoToggleTile alloc] initWithTitle:@"Box ESP" subtitle:nil symbol:@"viewfinder" accentColor:mintAccent];
+    _lineTile = [[DSBentoToggleTile alloc] initWithTitle:@"Line ESP" subtitle:nil symbol:@"arrow.up.right" accentColor:mintAccent];
+    _skeletonTile = [[DSBentoToggleTile alloc] initWithTitle:@"Bone ESP" subtitle:nil symbol:@"figure.stand" accentColor:mintAccent];
+    _healthTile = [[DSBentoToggleTile alloc] initWithTitle:@"Health Bar" subtitle:nil symbol:@"heart.fill" accentColor:mintAccent];
+    _nameDistTile = [[DSBentoToggleTile alloc] initWithTitle:@"Name & Dist" subtitle:nil symbol:@"tag.fill" accentColor:cyanAccent];
+    _weaponTile = [[DSBentoToggleTile alloc] initWithTitle:@"Weapon" subtitle:nil symbol:@"scope" accentColor:cyanAccent];
+    _botsTile = [[DSBentoToggleTile alloc] initWithTitle:@"Show Bots" subtitle:nil symbol:@"cpu" accentColor:cyanAccent];
+
+    NSArray<DSBentoToggleTile *> *espTiles = @[
+        _boxTile, _lineTile, _skeletonTile, _healthTile,
+        _nameDistTile, _weaponTile, _botsTile
+    ];
+    for (DSBentoToggleTile *t in espTiles) {
+        [t addTarget:self action:@selector(dsSettingChanged:) forControlEvents:UIControlEventValueChanged];
+        [p0 addSubview:t];
     }
-    _espLeftDividers = leftDivs;
 
-    UILabel *lName = [self dsMakeRowLabel:@"Name & Dist" inView:_espExtraCard];
-    _nameDistSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_espExtraCard];
-    UILabel *lWeap = [self dsMakeRowLabel:@"Weapon ESP" inView:_espExtraCard];
-    _weaponSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_espExtraCard];
-    UILabel *lBots = [self dsMakeRowLabel:@"Show Bots" inView:_espExtraCard];
-    _botsSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_espExtraCard];
-    _espRightLabels = @[lName, lWeap, lBots];
-    _espRightSwitches = @[_nameDistSwitch, _weaponSwitch, _botsSwitch];
-    NSMutableArray<UIView *> *rightDivs = [NSMutableArray array];
-    for (NSUInteger i = 0; i + 1 < _espRightLabels.count; i++) {
-        [rightDivs addObject:[self dsMakeDividerInView:_espExtraCard]];
-    }
-    _espRightDividers = rightDivs;
+    _espAllToggleButton = [self dsMakePillButton:@"All ESP ON"
+                                          accent:[UIColor colorWithRed:0.00 green:0.78 blue:0.96 alpha:0.20]
+                                          action:@selector(dsEspAllOnTapped:)];
+    _espAllToggleButton.layer.cornerRadius = 13.0;
+    [p0 addSubview:_espAllToggleButton];
 
-    _legendLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _legendLabel.text = @"Red: Standing   •   Yellow: Knocked";
-    _legendLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.84];
-    _legendLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
-    _legendLabel.adjustsFontSizeToFitWidth = YES;
-    _legendLabel.minimumScaleFactor = 0.78;
-    [_espLegendCard addSubview:_legendLabel];
+    _espGridTiles = @[
+        _boxTile, _lineTile, _skeletonTile, _healthTile,
+        _nameDistTile, _weaponTile, _botsTile, _espAllToggleButton
+    ];
 
-    // ---- Page 1: ESP -> Status ----
+    // ======== Page 1: AIM Split Dashboard ========
     UIView *p1 = _pages[1];
-    _espStatusCard = [[DSGlassCardView alloc] initWithTitle:@"Live Telemetry"];
-    [p1 addSubview:_espStatusCard];
-    _espQuickCard = [[DSGlassCardView alloc] initWithTitle:@"Quick Toggle"];
-    [p1 addSubview:_espQuickCard];
+    _aimbotTile = [[DSBentoToggleTile alloc] initWithTitle:@"Aimbot"
+                                                  subtitle:@"Smooth SLERP"
+                                                    symbol:@"scope"
+                                               accentColor:mintAccent];
+    [_aimbotTile addTarget:self action:@selector(dsSettingChanged:) forControlEvents:UIControlEventValueChanged];
+    [p1 addSubview:_aimbotTile];
 
-    _espStatusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _espStatusLabel.text = @"Waiting for Free Fire...";
-    _espStatusLabel.textColor = [UIColor colorWithRed:0.68 green:0.95 blue:0.88 alpha:0.96];
-    _espStatusLabel.font = [UIFont monospacedSystemFontOfSize:10.5 weight:UIFontWeightMedium];
-    _espStatusLabel.numberOfLines = 4;
-    [_espStatusCard addSubview:_espStatusLabel];
+    _showFovTile = [[DSBentoToggleTile alloc] initWithTitle:@"Show FOV"
+                                                   subtitle:@"Target Circle"
+                                                     symbol:@"circle.dashed"
+                                                accentColor:cyanAccent];
+    [_showFovTile addTarget:self action:@selector(dsSettingChanged:) forControlEvents:UIControlEventValueChanged];
+    [p1 addSubview:_showFovTile];
 
-    _espAllOnButton = [self dsMakeActionGlassButton:@"Enable All ESP"
-                                             accent:[UIColor colorWithRed:0.20 green:0.71 blue:1.0 alpha:0.32]
-                                             action:@selector(dsEspAllOnTapped:)];
-    [_espQuickCard addSubview:_espAllOnButton];
-    _espAllOffButton = [self dsMakeActionGlassButton:@"Disable All ESP"
-                                              accent:[UIColor colorWithRed:0.95 green:0.38 blue:0.55 alpha:0.28]
-                                              action:@selector(dsEspAllOffTapped:)];
-    [_espQuickCard addSubview:_espAllOffButton];
+    _aimPresetsCard = [[DSPrismCardView alloc] initWithHeader:@"QUICK PRESETS"];
+    [p1 addSubview:_aimPresetsCard];
+    NSArray<NSString *> *presetNames = @[@"Low", @"Mid", @"High"];
+    NSMutableArray<DSGlassButton *> *chips = [NSMutableArray arrayWithCapacity:3];
+    for (NSUInteger i = 0; i < presetNames.count; i++) {
+        DSGlassButton *chip = [self dsMakePillButton:presetNames[i]
+                                              accent:[UIColor colorWithWhite:1.0 alpha:0.08]
+                                              action:@selector(dsPresetChipTapped:)];
+        chip.tag = (NSInteger)i;
+        chip.layer.cornerRadius = 9.0;
+        chip.titleLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightBold];
+        [_aimPresetsCard addSubview:chip];
+        [chips addObject:chip];
+    }
+    _presetChipButtons = chips;
+    _selectedPresetIdx = -1;
 
-    // ---- Page 2: Aimbot (full height, Switch + Slider + Items pill selector) ----
-    UIView *p2 = _pages[2];
-    _aimSwitchCard = [[DSGlassCardView alloc] initWithTitle:@"Switch"];
-    [p2 addSubview:_aimSwitchCard];
-    _aimSliderCard = [[DSGlassCardView alloc] initWithTitle:@"Slider"];
-    [p2 addSubview:_aimSliderCard];
-    _aimItemsCard = [[DSGlassCardView alloc] initWithTitle:@"Items"];
-    [p2 addSubview:_aimItemsCard];
+    _aimCalibrationCard = [[DSPrismCardView alloc] initWithHeader:@"CALIBRATION"];
+    [p1 addSubview:_aimCalibrationCard];
 
-    _aimbotLabel = [self dsMakeRowLabel:@"Enable Aimbot" inView:_aimSwitchCard];
-    _aimbotSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_aimSwitchCard];
-    _aimSwitchDivider = [self dsMakeDividerInView:_aimSwitchCard];
-    _showFovLabel = [self dsMakeRowLabel:@"Show FOV" inView:_aimSwitchCard];
-    _showFovSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_aimSwitchCard];
-    _aimHintLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _aimHintLabel.text = @"Smooth SLERP aim with adjustable speed, FOV & head rate.";
-    _aimHintLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.66];
-    _aimHintLabel.font = [UIFont systemFontOfSize:10.0 weight:UIFontWeightRegular];
-    _aimHintLabel.numberOfLines = 3;
-    [_aimSwitchCard addSubview:_aimHintLabel];
-
-    _speedTitleLabel = [self dsMakeRowLabel:@"Aim Speed" inView:_aimSliderCard];
-    _speedValueLabel = [self dsMakeRowLabel:@"35%" inView:_aimSliderCard];
-    _speedValueLabel.textAlignment = NSTextAlignmentRight;
-    _speedValueLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.5 weight:UIFontWeightSemibold];
+    _speedTitleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _speedTitleLabel.text = @"Aim Speed";
+    _speedTitleLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.90];
+    _speedTitleLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+    [_aimCalibrationCard addSubview:_speedTitleLabel];
+    _speedBadgeLabel = [self dsMakeValueBadgeInView:_aimCalibrationCard];
     _speedSlider = [[DSGlassSlider alloc] initWithFrame:CGRectZero];
     _speedSlider.minimumValue = 0.15f;
     _speedSlider.maximumValue = 1.00f;
     _speedSlider.value = 0.35f;
-    [_speedSlider addTarget:self action:@selector(dsFovSliderChanged:)
-           forControlEvents:UIControlEventValueChanged];
-    [_aimSliderCard addSubview:_speedSlider];
+    [_speedSlider addTarget:self action:@selector(dsSliderChanged:) forControlEvents:UIControlEventValueChanged];
+    [_aimCalibrationCard addSubview:_speedSlider];
 
-    _fovTitleLabel = [self dsMakeRowLabel:@"Circle Size" inView:_aimSliderCard];
-    _fovValueLabel = [self dsMakeRowLabel:@"85" inView:_aimSliderCard];
-    _fovValueLabel.textAlignment = NSTextAlignmentRight;
-    _fovValueLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.5 weight:UIFontWeightSemibold];
+    _fovTitleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _fovTitleLabel.text = @"FOV Radius";
+    _fovTitleLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.90];
+    _fovTitleLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+    [_aimCalibrationCard addSubview:_fovTitleLabel];
+    _fovBadgeLabel = [self dsMakeValueBadgeInView:_aimCalibrationCard];
     _fovSlider = [[DSGlassSlider alloc] initWithFrame:CGRectZero];
     _fovSlider.minimumValue = 40.0f;
     _fovSlider.maximumValue = 280.0f;
     _fovSlider.value = 85.0f;
-    [_fovSlider addTarget:self action:@selector(dsFovSliderChanged:)
-         forControlEvents:UIControlEventValueChanged];
-    [_aimSliderCard addSubview:_fovSlider];
+    [_fovSlider addTarget:self action:@selector(dsSliderChanged:) forControlEvents:UIControlEventValueChanged];
+    [_aimCalibrationCard addSubview:_fovSlider];
 
-    _headTitleLabel = [self dsMakeRowLabel:@"Head Rate" inView:_aimSliderCard];
-    _headValueLabel = [self dsMakeRowLabel:@"40%" inView:_aimSliderCard];
-    _headValueLabel.textAlignment = NSTextAlignmentRight;
-    _headValueLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.5 weight:UIFontWeightSemibold];
+    _headTitleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _headTitleLabel.text = @"Head Rate";
+    _headTitleLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.90];
+    _headTitleLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+    [_aimCalibrationCard addSubview:_headTitleLabel];
+    _headBadgeLabel = [self dsMakeValueBadgeInView:_aimCalibrationCard];
     _headRateSlider = [[DSGlassSlider alloc] initWithFrame:CGRectZero];
     _headRateSlider.minimumValue = 0.0f;
     _headRateSlider.maximumValue = 100.0f;
     _headRateSlider.value = 40.0f;
-    [_headRateSlider addTarget:self action:@selector(dsFovSliderChanged:)
-              forControlEvents:UIControlEventValueChanged];
-    [_aimSliderCard addSubview:_headRateSlider];
+    [_headRateSlider addTarget:self action:@selector(dsSliderChanged:) forControlEvents:UIControlEventValueChanged];
+    [_aimCalibrationCard addSubview:_headRateSlider];
 
-    _presetRowLabel = [self dsMakeRowLabel:@"Preset" inView:_aimItemsCard];
-    _aimPresetIndex = 0;
-    _presetCycleButton = [self dsMakeActionGlassButton:@"◂  Default  ▸"
-                                                accent:[UIColor colorWithWhite:1.0 alpha:0.12]
-                                                action:@selector(dsPresetCycleTapped:)];
-    _presetCycleButton.titleLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightMedium];
-    _presetCycleButton.layer.cornerRadius = 8.0;
-    [_aimItemsCard addSubview:_presetCycleButton];
+    // ======== Page 2: SYS Control Center ========
+    UIView *p2 = _pages[2];
+    _streamerTile = [[DSBentoToggleTile alloc] initWithTitle:@"Streamer Mode"
+                                                    subtitle:@"Hide in video & Rec"
+                                                      symbol:@"eye.slash.fill"
+                                                 accentColor:amberAccent];
+    [_streamerTile addTarget:self action:@selector(dsSettingChanged:) forControlEvents:UIControlEventValueChanged];
+    [p2 addSubview:_streamerTile];
 
-    // ---- Page 4: Other / Settings (Streamer Mode + Live Status + Actions + Quick ESP) ----
-    UIView *p4 = _pages[4];
-    _streamerCard = [[DSGlassCardView alloc] initWithTitle:@"Streamer Mode"];
-    [p4 addSubview:_streamerCard];
-    _streamerLabel = [self dsMakeRowLabel:@"Hide Hack" inView:_streamerCard];
-    _streamerSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:) inView:_streamerCard];
-
-    _sysStatusCard = [[DSGlassCardView alloc] initWithTitle:@"Live Status"];
-    [p4 addSubview:_sysStatusCard];
-    _sysActionsCard = [[DSGlassCardView alloc] initWithTitle:@"Actions"];
-    [p4 addSubview:_sysActionsCard];
-    _sysQuickCard = [[DSGlassCardView alloc] initWithTitle:@"Quick ESP"];
-    [p4 addSubview:_sysQuickCard];
-
+    _telemetryCard = [[DSPrismCardView alloc] initWithHeader:@"LIVE TELEMETRY"];
+    [p2 addSubview:_telemetryCard];
     _statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _statusLabel.text = @"Waiting for Free Fire...";
-    _statusLabel.textColor = [UIColor colorWithRed:0.68 green:0.95 blue:0.88 alpha:0.96];
+    _statusLabel.textColor = [UIColor colorWithRed:0.55 green:0.96 blue:0.88 alpha:0.95];
     _statusLabel.font = [UIFont monospacedSystemFontOfSize:10.5 weight:UIFontWeightMedium];
     _statusLabel.numberOfLines = 4;
     _statusLabel.adjustsFontSizeToFitWidth = YES;
-    _statusLabel.minimumScaleFactor = 0.8;
-    [_sysStatusCard addSubview:_statusLabel];
+    _statusLabel.minimumScaleFactor = 0.78;
+    [_telemetryCard addSubview:_statusLabel];
 
-    _sysEspOnButton = [self dsMakeActionGlassButton:@"Enable All ESP"
-                                             accent:[UIColor colorWithRed:0.20 green:0.71 blue:1.0 alpha:0.30]
-                                             action:@selector(dsEspAllOnTapped:)];
-    [_sysQuickCard addSubview:_sysEspOnButton];
-    _sysEspOffButton = [self dsMakeActionGlassButton:@"Disable All ESP"
-                                              accent:[UIColor colorWithWhite:1.0 alpha:0.13]
-                                              action:@selector(dsEspAllOffTapped:)];
-    [_sysQuickCard addSubview:_sysEspOffButton];
+    _quickEspCard = [[DSPrismCardView alloc] initWithHeader:@"QUICK ESP"];
+    [p2 addSubview:_quickEspCard];
+    _sysAllOnButton = [self dsMakePillButton:@"Enable All ESP"
+                                      accent:[UIColor colorWithRed:0.00 green:0.84 blue:0.70 alpha:0.24]
+                                      action:@selector(dsEspAllOnTapped:)];
+    [_quickEspCard addSubview:_sysAllOnButton];
+    _sysAllOffButton = [self dsMakePillButton:@"Disable ESP"
+                                       accent:[UIColor colorWithWhite:1.0 alpha:0.09]
+                                       action:@selector(dsEspAllOffTapped:)];
+    [_quickEspCard addSubview:_sysAllOffButton];
 
-    _resetButton = [self dsMakeActionGlassButton:@"Reset All Settings"
-                                          accent:[UIColor colorWithRed:0.95 green:0.42 blue:0.56 alpha:0.30]
-                                          action:@selector(dsResetTapped:)];
-    [_sysActionsCard addSubview:_resetButton];
+    _menuActionsCard = [[DSPrismCardView alloc] initWithHeader:@"MENU ACTIONS"];
+    [p2 addSubview:_menuActionsCard];
+    _resetButton = [self dsMakePillButton:@"Reset Defaults"
+                                   accent:[UIColor colorWithRed:0.96 green:0.38 blue:0.46 alpha:0.26]
+                                   action:@selector(dsResetTapped:)];
+    [_menuActionsCard addSubview:_resetButton];
+    _hideMenuButton = [self dsMakePillButton:@"Hide Menu"
+                                      accent:[UIColor colorWithWhite:1.0 alpha:0.09]
+                                      action:@selector(dsCloseTapped:)];
+    [_menuActionsCard addSubview:_hideMenuButton];
 
-    _hideMenuButton = [self dsMakeActionGlassButton:@"Hide Menu"
-                                             accent:[UIColor colorWithWhite:1.0 alpha:0.14]
-                                             action:@selector(dsCloseTapped:)];
-    [_sysActionsCard addSubview:_hideMenuButton];
-
-    // Footer
+    // ---- Footer ----
     _footerLeftLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _footerLeftLabel.text = @"FF: External";
-    _footerLeftLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.84];
-    _footerLeftLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+    _footerLeftLabel.text = @"DARKFF  •  EXTERNAL HUD";
+    _footerLeftLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.54];
+    _footerLeftLabel.font = [UIFont systemFontOfSize:9.0 weight:UIFontWeightBold];
     [_panelGlassView addSubview:_footerLeftLabel];
 
     _footerStatusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _footerStatusLabel.text = @"DarkFF Liquid";
-    _footerStatusLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.82];
-    _footerStatusLabel.font = [UIFont monospacedSystemFontOfSize:10.0 weight:UIFontWeightMedium];
+    _footerStatusLabel.text = @"Waiting...";
+    _footerStatusLabel.textColor = [UIColor colorWithRed:0.45 green:0.96 blue:0.86 alpha:0.86];
+    _footerStatusLabel.font = [UIFont monospacedSystemFontOfSize:9.5 weight:UIFontWeightMedium];
     _footerStatusLabel.textAlignment = NSTextAlignmentRight;
     _footerStatusLabel.adjustsFontSizeToFitWidth = YES;
     _footerStatusLabel.minimumScaleFactor = 0.72;
     [_panelGlassView addSubview:_footerStatusLabel];
 
-    // Floating Liquid Glass toggle button
+    // ---- Floating Circular Obsidian Orb Toggle Button ----
     _toggleButton = [DSGlassButton buttonWithType:UIButtonTypeCustom];
-    _toggleButton.backgroundColor = [UIColor colorWithRed:0.14 green:0.12 blue:0.24 alpha:0.42];
-    _toggleButton.tintColor = UIColor.whiteColor;
-    _toggleButton.layer.cornerRadius = 9.0;
+    _toggleButton.backgroundColor = [UIColor colorWithRed:0.04 green:0.10 blue:0.15 alpha:0.60];
+    _toggleButton.tintColor = [UIColor colorWithRed:0.35 green:0.96 blue:0.86 alpha:1.0];
+    _toggleButton.layer.cornerRadius = kDSHostedMenuButtonSize * 0.5;
     _toggleButton.layer.masksToBounds = YES;
-    _toggleButton.layer.borderWidth = 1.0;
-    _toggleButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.48].CGColor;
+    _toggleButton.layer.borderWidth = 1.2;
+    _toggleButton.layer.borderColor = [UIColor colorWithRed:0.00 green:0.88 blue:0.74 alpha:0.72].CGColor;
     _toggleBlurView = [[UIVisualEffectView alloc]
         initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
     _toggleBlurView.userInteractionEnabled = NO;
@@ -1721,9 +1797,9 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
             [_toggleButton bringSubviewToFront:_toggleButton.imageView];
         }
     } else {
-        [_toggleButton setTitle:@"FF" forState:UIControlStateNormal];
+        [_toggleButton setTitle:@"DF" forState:UIControlStateNormal];
         [_toggleButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        _toggleButton.titleLabel.font = [UIFont systemFontOfSize:10.0 weight:UIFontWeightBold];
+        _toggleButton.titleLabel.font = [UIFont systemFontOfSize:10.0 weight:UIFontWeightHeavy];
     }
     [_toggleButton addTarget:self action:@selector(dsToggleTapped:)
             forControlEvents:UIControlEventTouchUpInside];
@@ -1739,16 +1815,16 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         return val ? [val boolValue] : fallback;
     };
     _espSwitch.on = loadBoolDefault(kDSFFEspEnabledKey, YES);
-    _boxSwitch.on = loadBoolDefault(kDSFFEspBoxKey, YES);
-    _lineSwitch.on = loadBoolDefault(kDSFFEspLineKey, YES);
-    _healthSwitch.on = loadBoolDefault(kDSFFEspHealthKey, YES);
-    _nameDistSwitch.on = loadBoolDefault(kDSFFEspNameDistKey, YES);
-    _botsSwitch.on = loadBoolDefault(kDSFFEspShowBotsKey, YES);
-    _skeletonSwitch.on = loadBoolDefault(kDSFFEspSkeletonKey, YES);
-    _weaponSwitch.on = loadBoolDefault(kDSFFEspWeaponKey, YES);
-    _aimbotSwitch.on = loadBoolDefault(kDSFFAimbotKey, NO);
-    _showFovSwitch.on = loadBoolDefault(kDSFFSilentShowFovKey, YES);
-    _streamerSwitch.on = loadBoolDefault(kDSFFStreamerModeKey, NO);
+    _boxTile.on = loadBoolDefault(kDSFFEspBoxKey, YES);
+    _lineTile.on = loadBoolDefault(kDSFFEspLineKey, YES);
+    _healthTile.on = loadBoolDefault(kDSFFEspHealthKey, YES);
+    _nameDistTile.on = loadBoolDefault(kDSFFEspNameDistKey, YES);
+    _botsTile.on = loadBoolDefault(kDSFFEspShowBotsKey, YES);
+    _skeletonTile.on = loadBoolDefault(kDSFFEspSkeletonKey, YES);
+    _weaponTile.on = loadBoolDefault(kDSFFEspWeaponKey, YES);
+    _aimbotTile.on = loadBoolDefault(kDSFFAimbotKey, NO);
+    _showFovTile.on = loadBoolDefault(kDSFFSilentShowFovKey, YES);
+    _streamerTile.on = loadBoolDefault(kDSFFStreamerModeKey, NO);
 
     id storedFov = [defaults objectForKey:kDSFFSilentFovKey];
     float fovVal = storedFov ? [storedFov floatValue] : 85.0f;
@@ -1770,8 +1846,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     if (storedAnchorX && storedAnchorY) {
         CGFloat x = (CGFloat)[storedAnchorX doubleValue];
         CGFloat y = (CGFloat)[storedAnchorY doubleValue];
-        if (isfinite(x) && isfinite(y) && x >= 0.0 && x <= 1.0 &&
-            y >= 0.0 && y <= 1.0) {
+        if (isfinite(x) && isfinite(y) && x >= 0.0 && x <= 1.0 && y >= 0.0 && y <= 1.0) {
             _buttonAnchorUnit = CGPointMake(x, y);
             _hasButtonAnchor = YES;
         }
@@ -1781,18 +1856,15 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     if (storedPanelX && storedPanelY) {
         CGFloat x = (CGFloat)[storedPanelX doubleValue];
         CGFloat y = (CGFloat)[storedPanelY doubleValue];
-        if (isfinite(x) && isfinite(y) && x >= 0.0 && x <= 1.0 &&
-            y >= 0.0 && y <= 1.0) {
+        if (isfinite(x) && isfinite(y) && x >= 0.0 && x <= 1.0 && y >= 0.0 && y <= 1.0) {
             _panelAnchorUnit = CGPointMake(x, y);
             _hasPanelAnchor = YES;
         }
     }
 
-    _activeMainTab = 0;
-    _activeSubTab = 0;
+    _activeTab = 0;
     _panelVisible = NO;
     _panelView.hidden = YES;
-    [self dsUpdateSubTabTitles];
     [self dsSyncSettingsToReader];
     [self dsSetExpanded:g_hostedMenuExpanded];
     [self dsApplyOrientation];
@@ -1805,49 +1877,49 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 
 - (BOOL)prefersStatusBarHidden { return YES; }
 
-- (void)dsUpdateSubTabTitles {
-    NSArray<NSString *> *pair = @[@"Player", @"Status"];
-    for (NSUInteger i = 0; i < 2; i++) {
-        [_subTabButtons[i] setTitle:pair[i] forState:UIControlStateNormal];
-        [_subTabButtons[i] setTitleColor:[UIColor colorWithWhite:1.0 alpha:(i == (NSUInteger)_activeSubTab ? 1.0 : 0.72)]
-                                forState:UIControlStateNormal];
-    }
-    for (NSUInteger i = 0; i < _railButtons.count; i++) {
-        BOOL active = (i == (NSUInteger)_activeMainTab);
-        _railIconViews[i].alpha = active ? 1.0 : 0.62;
-        _railTitleLabels[i].alpha = _railExpanded ? (active ? 1.0 : 0.62) : 0.0;
-    }
-    NSString *chevronName = _railExpanded ? @"chevron.left" : @"chevron.right";
-    UIImage *chevImg = [self dsSymbol:chevronName size:12.5 weight:UIImageSymbolWeightSemibold];
-    if (chevImg) {
-        [_railCollapseButton setImage:[chevImg imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]
-                             forState:UIControlStateNormal];
+- (void)dsUpdateQuickStreamerButton {
+    BOOL on = _streamerTile.on;
+    if (on) {
+        _quickStreamerButton.backgroundColor = [UIColor colorWithRed:1.0 green:0.74 blue:0.20 alpha:0.24];
+        _quickStreamerButton.layer.borderColor = [UIColor colorWithRed:1.0 green:0.74 blue:0.20 alpha:0.72].CGColor;
+        _quickStreamerButton.tintColor = [UIColor colorWithRed:1.0 green:0.80 blue:0.32 alpha:1.0];
+    } else {
+        _quickStreamerButton.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.09];
+        _quickStreamerButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
+        _quickStreamerButton.tintColor = [UIColor colorWithWhite:1.0 alpha:0.82];
     }
 }
 
-- (void)dsUpdateIndicatorsAnimated:(BOOL)animated {
-    if (_railButtons.count == 0 || _subTabButtons.count < 2) return;
-    DSGlassButton *activeRail = _railButtons[MIN(MAX(_activeMainTab, 0), (NSInteger)_railButtons.count - 1)];
-    DSGlassButton *activeSub = _subTabButtons[MIN(MAX(_activeSubTab, 0), 1)];
-    CGRect targetRailFrame = CGRectMake(2.0, CGRectGetMinY(activeRail.frame) + 1.0, 36.0, 34.0);
-    CGRect targetBarFrame = CGRectMake(1.0, CGRectGetMidY(activeRail.frame) - 9.0, 2.5, 18.0);
-    CGRect targetSubFrame = CGRectInset(activeSub.frame, 2.0, 2.0);
+- (void)dsUpdatePresetChipAppearance {
+    for (NSUInteger i = 0; i < _presetChipButtons.count; i++) {
+        BOOL sel = ((NSInteger)i == _selectedPresetIdx);
+        DSGlassButton *btn = _presetChipButtons[i];
+        btn.backgroundColor = sel
+            ? [UIColor colorWithRed:0.00 green:0.86 blue:0.72 alpha:0.28]
+            : [UIColor colorWithWhite:1.0 alpha:0.08];
+        btn.layer.borderColor = sel
+            ? [UIColor colorWithRed:0.45 green:1.0 blue:0.90 alpha:0.72].CGColor
+            : [UIColor colorWithWhite:1.0 alpha:0.18].CGColor;
+    }
+}
 
+- (void)dsUpdateDockAnimated:(BOOL)animated {
+    if (_dockButtons.count == 0) return;
+    NSInteger idx = MIN(MAX(_activeTab, 0), (NSInteger)_dockButtons.count - 1);
+    for (NSUInteger i = 0; i < _dockButtons.count; i++) {
+        [_dockButtons[i] setTitleColor:[UIColor colorWithWhite:1.0 alpha:(i == (NSUInteger)idx ? 1.0 : 0.56)]
+                              forState:UIControlStateNormal];
+    }
+    CGRect target = CGRectInset(_dockButtons[idx].frame, 2.5, 2.5);
     void (^apply)(void) = ^{
-        self->_railIndicator.frame = targetRailFrame;
-        self->_railIndicatorGradient.frame = self->_railIndicator.bounds;
-        self->_railIndicator.alpha = self->_railExpanded ? 0.0 : 1.0;
-        self->_railActiveBar.frame = targetBarFrame;
-        self->_railActiveBar.alpha = self->_railExpanded ? 1.0 : 0.0;
-        self->_subTabIndicator.frame = targetSubFrame;
-        self->_subTabIndicatorGradient.frame = self->_subTabIndicator.bounds;
+        self->_dockIndicator.frame = target;
+        self->_dockIndicatorGradient.frame = self->_dockIndicator.bounds;
     };
-
     if (animated) {
         [UIView animateWithDuration:0.34
                               delay:0.0
-             usingSpringWithDamping:0.78
-              initialSpringVelocity:0.35
+             usingSpringWithDamping:0.76
+              initialSpringVelocity:0.38
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                          animations:apply
                          completion:nil];
@@ -1859,47 +1931,28 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     }
 }
 
-- (void)dsSelectMainTab:(NSInteger)mainTab subTab:(NSInteger)subTab animated:(BOOL)animated {
-    mainTab = MIN(MAX(mainTab, 0), 2);
-    subTab = (mainTab == 0) ? MIN(MAX(subTab, 0), 1) : 0;
-    NSInteger oldIdx = _activeMainTab * 2 + _activeSubTab;
-    NSInteger newIdx = mainTab * 2 + subTab;
-    if (oldIdx == newIdx) {
-        [self dsUpdateSubTabTitles];
-        [self dsUpdateIndicatorsAnimated:animated];
+- (void)dsSelectTab:(NSInteger)tab animated:(BOOL)animated {
+    tab = MIN(MAX(tab, 0), 2);
+    NSInteger oldTab = _activeTab;
+    if (oldTab == tab) {
+        [self dsUpdateDockAnimated:animated];
         return;
     }
+    UIView *oldPage = _pages[oldTab];
+    UIView *newPage = _pages[tab];
+    CGFloat dir = (tab > oldTab) ? 1.0 : -1.0;
 
-    UIView *oldPage = _pages[oldIdx];
-    UIView *newPage = _pages[newIdx];
-    CGFloat direction = (newIdx > oldIdx) ? 1.0 : -1.0;
-
-    _activeMainTab = mainTab;
-    _activeSubTab = subTab;
-    [self dsUpdateSubTabTitles];
-
-    if (animated) {
-        [UIView animateWithDuration:0.32
-                              delay:0.0
-             usingSpringWithDamping:0.82
-              initialSpringVelocity:0.3
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                         animations:^{
-            [self dsLayoutPanelContents];
-        } completion:nil];
-    } else {
-        [self dsLayoutPanelContents];
-    }
-    [self dsUpdateIndicatorsAnimated:animated];
+    _activeTab = tab;
+    [self dsUpdateDockAnimated:animated];
 
     CGRect vpBounds = _pageViewport.bounds;
     newPage.frame = vpBounds;
-    [self dsLayoutPageAtIndex:newIdx];
+    [self dsLayoutPageAtIndex:tab];
 
     if (!animated || CGRectIsEmpty(vpBounds)) {
         for (NSInteger i = 0; i < (NSInteger)_pages.count; i++) {
-            _pages[i].hidden = (i != newIdx);
-            _pages[i].alpha = (i == newIdx) ? 1.0 : 0.0;
+            _pages[i].hidden = (i != tab);
+            _pages[i].alpha = (i == tab) ? 1.0 : 0.0;
             _pages[i].transform = CGAffineTransformIdentity;
         }
         return;
@@ -1907,21 +1960,25 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 
     newPage.hidden = NO;
     newPage.alpha = 0.0;
-    newPage.transform = CGAffineTransformMakeTranslation(direction * 14.0, 0.0);
+    newPage.transform = CGAffineTransformConcat(
+        CGAffineTransformMakeScale(0.97, 0.97),
+        CGAffineTransformMakeTranslation(dir * 16.0, 0.0));
 
-    [UIView animateWithDuration:0.26
+    [UIView animateWithDuration:0.28
                           delay:0.0
-         usingSpringWithDamping:0.86
-          initialSpringVelocity:0.25
+         usingSpringWithDamping:0.84
+          initialSpringVelocity:0.28
                         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                      animations:^{
         oldPage.alpha = 0.0;
-        oldPage.transform = CGAffineTransformMakeTranslation(-direction * 14.0, 0.0);
+        oldPage.transform = CGAffineTransformConcat(
+            CGAffineTransformMakeScale(0.97, 0.97),
+            CGAffineTransformMakeTranslation(-dir * 16.0, 0.0));
         newPage.alpha = 1.0;
         newPage.transform = CGAffineTransformIdentity;
     } completion:^(BOOL finished) {
         (void)finished;
-        if (self->_activeMainTab * 2 + self->_activeSubTab != oldIdx) {
+        if (self->_activeTab != oldTab) {
             oldPage.hidden = YES;
             oldPage.transform = CGAffineTransformIdentity;
         }
@@ -1930,37 +1987,38 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 
 - (void)dsSyncSettingsToReader {
     ds_ff_esp_set_enabled(_espSwitch.on);
-    ds_ff_esp_set_box(_boxSwitch.on);
-    ds_ff_esp_set_line(_lineSwitch.on);
-    ds_ff_esp_set_health(_healthSwitch.on);
-    ds_ff_esp_set_name_dist(_nameDistSwitch.on);
-    ds_ff_esp_set_show_bots(_botsSwitch.on);
-    ds_ff_esp_set_skeleton(_skeletonSwitch.on);
-    ds_ff_esp_set_weapon(_weaponSwitch.on);
+    ds_ff_esp_set_box(_boxTile.on);
+    ds_ff_esp_set_line(_lineTile.on);
+    ds_ff_esp_set_health(_healthTile.on);
+    ds_ff_esp_set_name_dist(_nameDistTile.on);
+    ds_ff_esp_set_show_bots(_botsTile.on);
+    ds_ff_esp_set_skeleton(_skeletonTile.on);
+    ds_ff_esp_set_weapon(_weaponTile.on);
     int headRateInt = (int)lroundf(_headRateSlider.value);
-    ds_ff_aimbot_set_enabled(_aimbotSwitch.on);
+    ds_ff_aimbot_set_enabled(_aimbotTile.on);
     ds_ff_head_rate_set(headRateInt);
-    ds_ff_silent_show_fov_set_enabled(_showFovSwitch.on);
+    ds_ff_silent_show_fov_set_enabled(_showFovTile.on);
     ds_ff_silent_set_fov(_fovSlider.value);
     ds_ff_aim_speed_set(_speedSlider.value);
-    ds_apply_streamer_mode(_streamerSwitch.on);
+    ds_apply_streamer_mode(_streamerTile.on);
 
-    _fovValueLabel.text = [NSString stringWithFormat:@"%.0f", _fovSlider.value];
-    _speedValueLabel.text = [NSString stringWithFormat:@"%.0f%%", _speedSlider.value * 100.0f];
-    _headValueLabel.text = [NSString stringWithFormat:@"%d%%", headRateInt];
+    _speedBadgeLabel.text = [NSString stringWithFormat:@"%.0f%%", _speedSlider.value * 100.0f];
+    _fovBadgeLabel.text = [NSString stringWithFormat:@"%.0f pt", _fovSlider.value];
+    _headBadgeLabel.text = [NSString stringWithFormat:@"%d%%", headRateInt];
+    [self dsUpdateQuickStreamerButton];
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:_espSwitch.on forKey:kDSFFEspEnabledKey];
-    [defaults setBool:_boxSwitch.on forKey:kDSFFEspBoxKey];
-    [defaults setBool:_lineSwitch.on forKey:kDSFFEspLineKey];
-    [defaults setBool:_healthSwitch.on forKey:kDSFFEspHealthKey];
-    [defaults setBool:_nameDistSwitch.on forKey:kDSFFEspNameDistKey];
-    [defaults setBool:_botsSwitch.on forKey:kDSFFEspShowBotsKey];
-    [defaults setBool:_skeletonSwitch.on forKey:kDSFFEspSkeletonKey];
-    [defaults setBool:_weaponSwitch.on forKey:kDSFFEspWeaponKey];
-    [defaults setBool:_aimbotSwitch.on forKey:kDSFFAimbotKey];
-    [defaults setBool:_showFovSwitch.on forKey:kDSFFSilentShowFovKey];
-    [defaults setBool:_streamerSwitch.on forKey:kDSFFStreamerModeKey];
+    [defaults setBool:_boxTile.on forKey:kDSFFEspBoxKey];
+    [defaults setBool:_lineTile.on forKey:kDSFFEspLineKey];
+    [defaults setBool:_healthTile.on forKey:kDSFFEspHealthKey];
+    [defaults setBool:_nameDistTile.on forKey:kDSFFEspNameDistKey];
+    [defaults setBool:_botsTile.on forKey:kDSFFEspShowBotsKey];
+    [defaults setBool:_skeletonTile.on forKey:kDSFFEspSkeletonKey];
+    [defaults setBool:_weaponTile.on forKey:kDSFFEspWeaponKey];
+    [defaults setBool:_aimbotTile.on forKey:kDSFFAimbotKey];
+    [defaults setBool:_showFovTile.on forKey:kDSFFSilentShowFovKey];
+    [defaults setBool:_streamerTile.on forKey:kDSFFStreamerModeKey];
     [defaults setFloat:_fovSlider.value forKey:kDSFFSilentFovKey];
     [defaults setFloat:_speedSlider.value forKey:kDSFFAimSpeedKey];
     [defaults setFloat:(float)headRateInt forKey:kDSFFHeadRateKey];
@@ -1999,7 +2057,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
             self->_panelView.alpha = 1.0;
             self->_panelView.transform = CGAffineTransformIdentity;
             self->_toggleButton.alpha = 0.0;
-            self->_toggleButton.transform = CGAffineTransformMakeScale(0.65, 0.65);
+            self->_toggleButton.transform = CGAffineTransformMakeScale(0.60, 0.60);
         } completion:^(BOOL finished) {
             (void)finished;
             if (self->_panelVisible) {
@@ -2010,7 +2068,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     } else {
         _toggleButton.hidden = NO;
         _toggleButton.alpha = 0.0;
-        _toggleButton.transform = CGAffineTransformMakeScale(0.65, 0.65);
+        _toggleButton.transform = CGAffineTransformMakeScale(0.60, 0.60);
         [UIView animateWithDuration:0.20
                               delay:0.0
              usingSpringWithDamping:0.78
@@ -2031,27 +2089,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     }
 }
 
-- (void)dsLayoutSwitchRows:(NSArray<UILabel *> *)labels
-                  switches:(NSArray<DSGlassSwitch *> *)switches
-                  dividers:(NSArray<UIView *> *)dividers
-                    inCard:(DSGlassCardView *)card {
-    CGFloat w = CGRectGetWidth(card.bounds);
-    CGFloat h = CGRectGetHeight(card.bounds);
-    CGFloat topY = 28.0;
-    CGFloat availH = MAX(20.0, h - topY - 6.0);
-    NSUInteger count = labels.count;
-    if (count == 0) return;
-    CGFloat rowH = availH / (CGFloat)count;
-    for (NSUInteger i = 0; i < count; i++) {
-        CGFloat y = topY + (CGFloat)i * rowH;
-        labels[i].frame = CGRectMake(11.0, y, MAX(20.0, w - 68.0), rowH);
-        switches[i].frame = CGRectMake(w - 53.0, y + (rowH - 22.0) * 0.5, 42.0, 22.0);
-        if (i < dividers.count) {
-            dividers[i].frame = CGRectMake(11.0, y + rowH - 0.5, MAX(0.0, w - 22.0), 0.5);
-        }
-    }
-}
-
 - (void)dsLayoutPageAtIndex:(NSInteger)idx {
     CGRect vb = _pageViewport.bounds;
     CGFloat vw = CGRectGetWidth(vb);
@@ -2060,129 +2097,76 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     CGFloat gap = 8.0;
 
     if (idx == 0) {
-        CGFloat leftW = floor((vw - gap) * 0.52);
-        CGFloat rightW = vw - gap - leftW;
-        _espSwitchCard.frame = CGRectMake(0.0, 0.0, leftW, vh);
-        CGFloat legendH = 44.0;
-        CGFloat extraH = MAX(80.0, vh - legendH - gap);
-        _espExtraCard.frame = CGRectMake(leftW + gap, 0.0, rightW, extraH);
-        _espLegendCard.frame = CGRectMake(leftW + gap, extraH + gap, rightW, vh - extraH - gap);
-        [self dsLayoutSwitchRows:_espLeftLabels switches:_espLeftSwitches dividers:_espLeftDividers inCard:_espSwitchCard];
-        [self dsLayoutSwitchRows:_espRightLabels switches:_espRightSwitches dividers:_espRightDividers inCard:_espExtraCard];
-        _legendLabel.frame = CGRectMake(11.0, 23.0, MAX(10.0, rightW - 22.0), MAX(14.0, CGRectGetHeight(_espLegendCard.bounds) - 27.0));
+        CGFloat bannerH = 42.0;
+        _espMasterBanner.frame = CGRectMake(0.0, 0.0, vw, bannerH);
+        _espMasterTitle.frame = CGRectMake(12.0, 6.0, vw - 74.0, 15.0);
+        _espMasterSubtitle.frame = CGRectMake(12.0, 22.0, vw - 74.0, 13.0);
+        _espSwitch.frame = CGRectMake(vw - 56.0, (bannerH - 24.0) * 0.5, 44.0, 24.0);
+
+        CGFloat gridTop = bannerH + gap;
+        CGFloat gridH = MAX(80.0, vh - gridTop);
+        NSInteger cols = 2;
+        NSInteger rows = 4;
+        CGFloat tileW = floor((vw - gap * (cols - 1)) / (CGFloat)cols);
+        CGFloat tileH = floor((gridH - gap * (rows - 1)) / (CGFloat)rows);
+        for (NSUInteger i = 0; i < _espGridTiles.count; i++) {
+            NSInteger r = (NSInteger)i / cols;
+            NSInteger c = (NSInteger)i % cols;
+            CGFloat x = c * (tileW + gap);
+            CGFloat w = (c == cols - 1) ? (vw - x) : tileW;
+            _espGridTiles[i].frame = CGRectMake(x, gridTop + r * (tileH + gap), w, tileH);
+        }
     } else if (idx == 1) {
-        CGFloat leftW = floor((vw - gap) * 0.56);
+        CGFloat leftW = floor((vw - gap) * 0.43);
         CGFloat rightW = vw - gap - leftW;
-        _espStatusCard.frame = CGRectMake(0.0, 0.0, leftW, vh);
-        _espQuickCard.frame = CGRectMake(leftW + gap, 0.0, rightW, vh);
-        _espStatusLabel.frame = CGRectMake(11.0, 30.0, MAX(10.0, leftW - 22.0), MAX(20.0, vh - 40.0));
-        _espAllOnButton.frame = CGRectMake(10.0, 34.0, MAX(20.0, rightW - 20.0), 32.0);
-        _espAllOffButton.frame = CGRectMake(10.0, 74.0, MAX(20.0, rightW - 20.0), 32.0);
-    } else if (idx == 2) {
-        CGFloat leftW = floor((vw - gap) * 0.46);
-        CGFloat rightW = vw - gap - leftW;
-        _aimSwitchCard.frame = CGRectMake(0.0, 0.0, leftW, vh);
+        CGFloat tileH = 54.0;
+        _aimbotTile.frame = CGRectMake(0.0, 0.0, leftW, tileH);
+        _showFovTile.frame = CGRectMake(0.0, tileH + gap, leftW, tileH);
+        CGFloat presetY = (tileH + gap) * 2.0;
+        CGFloat presetH = MAX(54.0, vh - presetY);
+        _aimPresetsCard.frame = CGRectMake(0.0, presetY, leftW, presetH);
 
-        CGFloat itemsH = 62.0;
-        CGFloat sliderH = MAX(124.0, vh - itemsH - gap);
-        _aimSliderCard.frame = CGRectMake(leftW + gap, 0.0, rightW, sliderH);
-        _aimItemsCard.frame = CGRectMake(leftW + gap, sliderH + gap, rightW, MAX(48.0, vh - sliderH - gap));
+        CGFloat chipGap = 6.0;
+        CGFloat chipY = 26.0;
+        CGFloat chipH = MAX(24.0, presetH - chipY - 8.0);
+        CGFloat chipW = floor((leftW - 20.0 - chipGap * 2.0) / 3.0);
+        for (NSUInteger i = 0; i < _presetChipButtons.count; i++) {
+            CGFloat cx = 10.0 + (CGFloat)i * (chipW + chipGap);
+            _presetChipButtons[i].frame = CGRectMake(cx, chipY, chipW, chipH);
+        }
 
-        CGFloat rH = 32.0;
-        _aimbotLabel.frame = CGRectMake(11.0, 30.0, MAX(20.0, leftW - 68.0), rH);
-        _aimbotSwitch.frame = CGRectMake(leftW - 53.0, 30.0 + (rH - 22.0) * 0.5, 42.0, 22.0);
-        _aimSwitchDivider.frame = CGRectMake(11.0, 62.0, MAX(0.0, leftW - 22.0), 0.5);
-        _showFovLabel.frame = CGRectMake(11.0, 63.0, MAX(20.0, leftW - 68.0), rH);
-        _showFovSwitch.frame = CGRectMake(leftW - 53.0, 63.0 + (rH - 22.0) * 0.5, 42.0, 22.0);
-        _aimHintLabel.frame = CGRectMake(11.0, 102.0, MAX(20.0, leftW - 22.0), MAX(20.0, vh - 110.0));
-
+        _aimCalibrationCard.frame = CGRectMake(leftW + gap, 0.0, rightW, vh);
         CGFloat sTop = 28.0;
-        CGFloat sBlock = MAX(32.0, (sliderH - sTop - 4.0) / 3.0);
+        CGFloat sBlock = MAX(42.0, (vh - sTop - 8.0) / 3.0);
         NSArray<UILabel *> *tLabels = @[_speedTitleLabel, _fovTitleLabel, _headTitleLabel];
-        NSArray<UILabel *> *vLabels = @[_speedValueLabel, _fovValueLabel, _headValueLabel];
+        NSArray<UILabel *> *bLabels = @[_speedBadgeLabel, _fovBadgeLabel, _headBadgeLabel];
         NSArray<DSGlassSlider *> *sliders = @[_speedSlider, _fovSlider, _headRateSlider];
         for (NSUInteger i = 0; i < 3; i++) {
             CGFloat y = sTop + (CGFloat)i * sBlock;
-            tLabels[i].frame = CGRectMake(11.0, y, rightW * 0.58, 15.0);
-            vLabels[i].frame = CGRectMake(rightW * 0.58, y, rightW * 0.42 - 11.0, 15.0);
-            sliders[i].frame = CGRectMake(11.0, y + 15.0, MAX(20.0, rightW - 22.0), 19.0);
+            tLabels[i].frame = CGRectMake(12.0, y + 1.0, rightW - 78.0, 18.0);
+            bLabels[i].frame = CGRectMake(rightW - 60.0, y, 48.0, 19.0);
+            sliders[i].frame = CGRectMake(12.0, y + 21.0, MAX(20.0, rightW - 24.0), 20.0);
         }
-
-        CGFloat ih = CGRectGetHeight(_aimItemsCard.bounds);
-        CGFloat rowY = MAX(27.0, ih - 31.0);
-        _presetRowLabel.frame = CGRectMake(11.0, rowY, 54.0, 24.0);
-        _presetCycleButton.frame = CGRectMake(66.0, rowY, MAX(60.0, rightW - 76.0), 24.0);
-    } else if (idx == 4) {
-        CGFloat leftW = floor((vw - gap) * 0.50);
+    } else if (idx == 2) {
+        CGFloat leftW = floor((vw - gap) * 0.52);
         CGFloat rightW = vw - gap - leftW;
-        CGFloat streamerH = 62.0;
-        CGFloat statusH = MAX(60.0, vh - streamerH - gap);
+        CGFloat streamerH = 58.0;
+        _streamerTile.frame = CGRectMake(0.0, 0.0, leftW, streamerH);
+        _telemetryCard.frame = CGRectMake(0.0, streamerH + gap, leftW, MAX(60.0, vh - streamerH - gap));
+        _statusLabel.frame = CGRectMake(11.0, 26.0, MAX(20.0, leftW - 22.0), MAX(20.0, CGRectGetHeight(_telemetryCard.bounds) - 34.0));
 
-        _streamerCard.frame = CGRectMake(0.0, 0.0, leftW, streamerH);
-        _streamerLabel.frame = CGRectMake(11.0, 29.0, MAX(20.0, leftW - 68.0), 26.0);
-        _streamerSwitch.frame = CGRectMake(leftW - 53.0, 31.0, 42.0, 22.0);
+        CGFloat halfH = floor((vh - gap) * 0.50);
+        _quickEspCard.frame = CGRectMake(leftW + gap, 0.0, rightW, halfH);
+        _menuActionsCard.frame = CGRectMake(leftW + gap, halfH + gap, rightW, vh - halfH - gap);
 
-        _sysStatusCard.frame = CGRectMake(0.0, streamerH + gap, leftW, statusH);
-        _statusLabel.frame = CGRectMake(11.0, 28.0, MAX(10.0, leftW - 22.0), MAX(20.0, statusH - 34.0));
+        CGFloat b1H = MIN(28.0, MAX(22.0, (halfH - 36.0) * 0.5));
+        _sysAllOnButton.frame = CGRectMake(10.0, 26.0, MAX(20.0, rightW - 20.0), b1H);
+        _sysAllOffButton.frame = CGRectMake(10.0, 26.0 + b1H + 6.0, MAX(20.0, rightW - 20.0), b1H);
 
-        CGFloat rightTopH = floor((vh - gap) * 0.50);
-        CGFloat rightBotH = vh - gap - rightTopH;
-        _sysActionsCard.frame = CGRectMake(leftW + gap, 0.0, rightW, rightTopH);
-        _sysQuickCard.frame = CGRectMake(leftW + gap, rightTopH + gap, rightW, rightBotH);
-
-        CGFloat aBtnH = MIN(30.0, MAX(22.0, (rightTopH - 40.0) * 0.5));
-        _resetButton.frame = CGRectMake(10.0, 29.0, MAX(20.0, rightW - 20.0), aBtnH);
-        _hideMenuButton.frame = CGRectMake(10.0, 29.0 + aBtnH + 6.0, MAX(20.0, rightW - 20.0), aBtnH);
-
-        CGFloat qBtnH = MIN(30.0, MAX(22.0, (rightBotH - 40.0) * 0.5));
-        _sysEspOnButton.frame = CGRectMake(10.0, 29.0, MAX(20.0, rightW - 20.0), qBtnH);
-        _sysEspOffButton.frame = CGRectMake(10.0, 29.0 + qBtnH + 6.0, MAX(20.0, rightW - 20.0), qBtnH);
-    }
-}
-
-- (void)dsLayoutPanelContents {
-    CGFloat panelW = CGRectGetWidth(_panelView.bounds);
-    CGFloat panelH = CGRectGetHeight(_panelView.bounds);
-    if (panelW <= 1.0 || panelH <= 1.0) return;
-
-    CGFloat headerH = 46.0;
-    CGFloat footerH = 24.0;
-    CGFloat railW = _railExpanded ? 102.0 : 40.0;
-    CGFloat railTop = headerH + 2.0;
-    CGFloat railH = panelH - railTop - footerH - 4.0;
-    _railView.frame = CGRectMake(8.0, railTop, railW, railH);
-
-    for (NSUInteger i = 0; i < _railButtons.count; i++) {
-        DSGlassButton *btn = _railButtons[i];
-        btn.frame = CGRectMake(0.0, 4.0 + (CGFloat)i * 40.0, railW, 36.0);
-        CGFloat iconX = _railExpanded ? 10.0 : (railW - 20.0) * 0.5;
-        _railIconViews[i].frame = CGRectMake(iconX, 8.0, 20.0, 20.0);
-        _railTitleLabels[i].frame = CGRectMake(34.0, 8.0, MAX(0.0, railW - 38.0), 20.0);
-        BOOL active = (i == (NSUInteger)_activeMainTab);
-        _railTitleLabels[i].alpha = _railExpanded ? (active ? 1.0 : 0.62) : 0.0;
-    }
-
-    CGFloat collapseW = _railExpanded ? (railW - 8.0) : 32.0;
-    _railCollapseButton.frame = CGRectMake(4.0, MAX(124.0, railH - 34.0), collapseW, 30.0);
-
-    // Content area right of rail
-    CGFloat contentX = 8.0 + railW + 8.0;
-    CGFloat contentW = MAX(160.0, panelW - contentX - 12.0);
-    BOOL showSubTabs = (_activeMainTab == 0);
-    CGFloat subTabH = 28.0;
-    _subTabBar.frame = CGRectMake(contentX, railTop, contentW, subTabH);
-    _subTabBar.alpha = showSubTabs ? 1.0 : 0.0;
-    _subTabBar.userInteractionEnabled = showSubTabs;
-    CGFloat halfSubW = contentW * 0.5;
-    _subTabButtons[0].frame = CGRectMake(0.0, 0.0, halfSubW, subTabH);
-    _subTabButtons[1].frame = CGRectMake(halfSubW, 0.0, contentW - halfSubW, subTabH);
-
-    CGFloat vpTop = showSubTabs ? (railTop + subTabH + 8.0) : railTop;
-    CGFloat vpH = MAX(100.0, panelH - vpTop - footerH - 4.0);
-    _pageViewport.frame = CGRectMake(contentX, vpTop, contentW, vpH);
-    for (NSInteger i = 0; i < (NSInteger)_pages.count; i++) {
-        _pages[i].frame = _pageViewport.bounds;
-        [self dsLayoutPageAtIndex:i];
+        CGFloat mH = CGRectGetHeight(_menuActionsCard.bounds);
+        CGFloat b2H = MIN(28.0, MAX(22.0, (mH - 36.0) * 0.5));
+        _resetButton.frame = CGRectMake(10.0, 26.0, MAX(20.0, rightW - 20.0), b2H);
+        _hideMenuButton.frame = CGRectMake(10.0, 26.0 + b2H + 6.0, MAX(20.0, rightW - 20.0), b2H);
     }
 }
 
@@ -2193,16 +2177,16 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     if (boundsW <= 0.0 || boundsH <= 0.0) return;
 
     CGFloat panelW = (boundsW >= boundsH)
-        ? MIN((CGFloat)486.0, MAX((CGFloat)320.0, boundsW - 28.0))
-        : MIN((CGFloat)356.0, MAX((CGFloat)280.0, boundsW - 20.0));
+        ? MIN((CGFloat)474.0, MAX((CGFloat)330.0, boundsW - 28.0))
+        : MIN((CGFloat)358.0, MAX((CGFloat)290.0, boundsW - 20.0));
     CGFloat panelH = (boundsW >= boundsH)
-        ? MIN((CGFloat)288.0, MAX((CGFloat)230.0, boundsH - 20.0))
-        : MIN((CGFloat)306.0, MAX((CGFloat)248.0, boundsH - 40.0));
+        ? MIN((CGFloat)286.0, MAX((CGFloat)236.0, boundsH - 20.0))
+        : MIN((CGFloat)312.0, MAX((CGFloat)256.0, boundsH - 40.0));
 
     CGPoint buttonAnchor = _hasButtonAnchor
         ? CGPointMake(_buttonAnchorUnit.x * boundsW, _buttonAnchorUnit.y * boundsH)
-        : CGPointMake(18.0 + kDSHostedMenuButtonSize * 0.5,
-                      56.0 + kDSHostedMenuButtonSize * 0.5);
+        : CGPointMake(20.0 + kDSHostedMenuButtonSize * 0.5,
+                      58.0 + kDSHostedMenuButtonSize * 0.5);
     CGFloat buttonHalf = kDSHostedMenuButtonSize * 0.5;
     buttonAnchor.x = MIN(MAX(buttonAnchor.x, buttonHalf + 6.0), boundsW - buttonHalf - 6.0);
     buttonAnchor.y = MIN(MAX(buttonAnchor.y, buttonHalf + 6.0), boundsH - buttonHalf - 6.0);
@@ -2210,6 +2194,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
                                     buttonAnchor.y / MAX(boundsH, 1.0));
     _toggleButton.bounds = CGRectMake(0, 0, kDSHostedMenuButtonSize, kDSHostedMenuButtonSize);
     _toggleButton.center = buttonAnchor;
+    _toggleButton.layer.cornerRadius = kDSHostedMenuButtonSize * 0.5;
     _toggleBlurView.frame = _toggleButton.bounds;
 
     if (!_panelVisible) {
@@ -2230,29 +2215,51 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _panelView.center = panelAnchor;
     _panelGlassView.frame = _panelView.bounds;
     _blurView.frame = _panelGlassView.bounds;
-    _glassTintLayer.frame = _panelGlassView.bounds;
-    _glassSheenLayer.frame = _panelGlassView.bounds;
+    _obsidianTintLayer.frame = _panelGlassView.bounds;
+    _specularRimLayer.frame = _panelGlassView.bounds;
 
     // Header
-    CGFloat headerH = 46.0;
+    CGFloat headerH = 48.0;
     _headerView.frame = CGRectMake(0.0, 0.0, panelW, headerH);
-    _badgeView.frame = CGRectMake(12.0, 9.0, 28.0, 28.0);
-    _badgeGradientLayer.frame = _badgeView.bounds;
-    _badgeIconView.frame = _badgeView.bounds;
-    _titleLabel.frame = CGRectMake(48.0, 7.0, panelW - 140.0, 17.0);
-    _subtitleLabel.frame = CGRectMake(48.0, 24.0, panelW - 140.0, 13.0);
-    _closeButton.frame = CGRectMake(panelW - 40.0, 9.0, 28.0, 28.0);
-    _settingsShortcutButton.frame = CGRectMake(panelW - 76.0, 9.0, 28.0, 28.0);
+    _brandEmblem.frame = CGRectMake(12.0, 10.0, 28.0, 28.0);
+    _brandGradient.frame = _brandEmblem.bounds;
+    _brandIcon.frame = _brandEmblem.bounds;
+    _brandTitleLabel.frame = CGRectMake(47.0, 14.0, 62.0, 20.0);
+    _liveDot.frame = CGRectMake(110.0, 21.0, 6.0, 6.0);
 
-    [self dsLayoutPanelContents];
+    _closeButton.frame = CGRectMake(panelW - 40.0, 10.0, 28.0, 28.0);
+    _quickStreamerButton.frame = CGRectMake(panelW - 74.0, 10.0, 28.0, 28.0);
+
+    // Center segmented dock
+    CGFloat dockMaxW = MAX(132.0, panelW - 210.0);
+    CGFloat dockW = MIN(186.0, dockMaxW);
+    CGFloat dockX = floor((panelW - dockW) * 0.5) + 8.0;
+    if (dockX < 122.0) dockX = 122.0;
+    if (dockX + dockW > panelW - 82.0) dockW = MAX(114.0, (panelW - 82.0) - dockX);
+    _dockTrack.frame = CGRectMake(dockX, 10.0, dockW, 28.0);
+    CGFloat segW = dockW / 3.0;
+    for (NSUInteger i = 0; i < _dockButtons.count; i++) {
+        _dockButtons[i].frame = CGRectMake((CGFloat)i * segW, 0.0, segW, 28.0);
+    }
+
+    _headerDivider.frame = CGRectMake(12.0, headerH, panelW - 24.0, 0.5);
+
+    // Page Viewport
+    CGFloat footerH = 22.0;
+    CGFloat vpTop = headerH + 9.0;
+    CGFloat vpH = MAX(100.0, panelH - vpTop - footerH - 4.0);
+    _pageViewport.frame = CGRectMake(12.0, vpTop, panelW - 24.0, vpH);
+    for (NSInteger i = 0; i < (NSInteger)_pages.count; i++) {
+        _pages[i].frame = _pageViewport.bounds;
+        [self dsLayoutPageAtIndex:i];
+    }
 
     // Footer
-    CGFloat footerH = 24.0;
     CGFloat footerY = panelH - footerH;
-    _footerLeftLabel.frame = CGRectMake(14.0, footerY, 120.0, 18.0);
-    _footerStatusLabel.frame = CGRectMake(140.0, footerY, panelW - 154.0, 18.0);
+    _footerLeftLabel.frame = CGRectMake(14.0, footerY, 150.0, 16.0);
+    _footerStatusLabel.frame = CGRectMake(166.0, footerY, panelW - 180.0, 16.0);
 
-    [self dsUpdateIndicatorsAnimated:NO];
+    [self dsUpdateDockAnimated:NO];
     [CATransaction commit];
 }
 
@@ -2263,8 +2270,11 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     if (buf[0] != '\0') {
         NSString *txt = [NSString stringWithUTF8String:buf] ?: @"";
         _statusLabel.text = txt;
-        _espStatusLabel.text = txt;
         _footerStatusLabel.text = txt;
+        BOOL attached = [txt containsString:@"PID:"];
+        _liveDot.backgroundColor = attached
+            ? [UIColor colorWithRed:0.00 green:0.90 blue:0.70 alpha:1.0]
+            : [UIColor colorWithRed:1.00 green:0.74 blue:0.20 alpha:1.0];
     }
 }
 
@@ -2278,54 +2288,51 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_hosted_menu_set_expanded(NO);
 }
 
-- (void)dsToggleRailExpanded:(UIButton *)sender {
+- (void)dsDockTabTapped:(UIButton *)sender {
+    [self dsSelectTab:sender.tag animated:YES];
+}
+
+- (void)dsQuickStreamerTapped:(UIButton *)sender {
     (void)sender;
-    _railExpanded = !_railExpanded;
-    [self dsUpdateSubTabTitles];
-    [UIView animateWithDuration:0.34
-                          delay:0.0
-         usingSpringWithDamping:0.80
-          initialSpringVelocity:0.35
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                     animations:^{
-        [self dsLayoutPanelContents];
-        [self dsUpdateIndicatorsAnimated:NO];
-    } completion:nil];
+    [_streamerTile setOn:!_streamerTile.on animated:YES];
+    [self dsSyncSettingsToReader];
 }
 
-- (void)dsSettingsShortcutTapped:(UIButton *)sender {
-    (void)sender;
-    [self dsSelectMainTab:2 subTab:0 animated:YES];
-}
-
-- (void)dsRailTabTapped:(UIButton *)sender {
-    [self dsSelectMainTab:sender.tag subTab:0 animated:YES];
-}
-
-- (void)dsSubTabTapped:(UIButton *)sender {
-    [self dsSelectMainTab:_activeMainTab subTab:sender.tag animated:YES];
-}
-
-- (void)dsSettingSwitchChanged:(DSGlassSwitch *)sender {
+- (void)dsSettingChanged:(id)sender {
     (void)sender;
     [self dsSyncSettingsToReader];
 }
 
-- (void)dsFovSliderChanged:(UISlider *)sender {
+- (void)dsSliderChanged:(UISlider *)sender {
     (void)sender;
+    _selectedPresetIdx = -1;
+    [self dsUpdatePresetChipAppearance];
+    [self dsSyncSettingsToReader];
+}
+
+- (void)dsPresetChipTapped:(UIButton *)sender {
+    NSInteger idx = MIN(MAX(sender.tag, 0), 2);
+    _selectedPresetIdx = idx;
+    const float fovs[3]   = { 75.0f, 110.0f, 160.0f };
+    const float speeds[3] = { 0.28f, 0.45f,  0.75f  };
+    const float heads[3]  = { 30.0f, 50.0f,  80.0f  };
+    [_fovSlider setValue:fovs[idx] animated:YES];
+    [_speedSlider setValue:speeds[idx] animated:YES];
+    [_headRateSlider setValue:heads[idx] animated:YES];
+    [self dsUpdatePresetChipAppearance];
     [self dsSyncSettingsToReader];
 }
 
 - (void)dsEspAllOnTapped:(UIButton *)sender {
     (void)sender;
     [_espSwitch setOn:YES animated:YES];
-    [_boxSwitch setOn:YES animated:YES];
-    [_lineSwitch setOn:YES animated:YES];
-    [_skeletonSwitch setOn:YES animated:YES];
-    [_healthSwitch setOn:YES animated:YES];
-    [_nameDistSwitch setOn:YES animated:YES];
-    [_weaponSwitch setOn:YES animated:YES];
-    [_botsSwitch setOn:YES animated:YES];
+    [_boxTile setOn:YES animated:YES];
+    [_lineTile setOn:YES animated:YES];
+    [_skeletonTile setOn:YES animated:YES];
+    [_healthTile setOn:YES animated:YES];
+    [_nameDistTile setOn:YES animated:YES];
+    [_weaponTile setOn:YES animated:YES];
+    [_botsTile setOn:YES animated:YES];
     [self dsSyncSettingsToReader];
 }
 
@@ -2335,39 +2342,24 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [self dsSyncSettingsToReader];
 }
 
-- (void)dsPresetCycleTapped:(UIButton *)sender {
-    (void)sender;
-    _aimPresetIndex = (_aimPresetIndex + 1) % 4;
-    NSArray<NSString *> *names = @[@"Default", @"Low", @"Medium", @"High"];
-    const float fovs[4]    = { 85.0f, 75.0f, 110.0f, 160.0f };
-    const float speeds[4]  = { 0.35f, 0.28f, 0.45f,  0.75f  };
-    const float heads[4]   = { 40.0f, 30.0f, 50.0f,  80.0f  };
-    [_presetCycleButton setTitle:[NSString stringWithFormat:@"◂  %@  ▸", names[_aimPresetIndex]]
-                        forState:UIControlStateNormal];
-    [_fovSlider setValue:fovs[_aimPresetIndex] animated:YES];
-    [_speedSlider setValue:speeds[_aimPresetIndex] animated:YES];
-    [_headRateSlider setValue:heads[_aimPresetIndex] animated:YES];
-    [self dsSyncSettingsToReader];
-}
-
 - (void)dsResetTapped:(UIButton *)sender {
     (void)sender;
     [_espSwitch setOn:YES animated:YES];
-    [_boxSwitch setOn:YES animated:YES];
-    [_lineSwitch setOn:YES animated:YES];
-    [_healthSwitch setOn:YES animated:YES];
-    [_nameDistSwitch setOn:YES animated:YES];
-    [_botsSwitch setOn:YES animated:YES];
-    [_skeletonSwitch setOn:YES animated:YES];
-    [_weaponSwitch setOn:YES animated:YES];
-    [_aimbotSwitch setOn:NO animated:YES];
-    [_showFovSwitch setOn:YES animated:YES];
-    [_streamerSwitch setOn:NO animated:YES];
+    [_boxTile setOn:YES animated:YES];
+    [_lineTile setOn:YES animated:YES];
+    [_healthTile setOn:YES animated:YES];
+    [_nameDistTile setOn:YES animated:YES];
+    [_botsTile setOn:YES animated:YES];
+    [_skeletonTile setOn:YES animated:YES];
+    [_weaponTile setOn:YES animated:YES];
+    [_aimbotTile setOn:NO animated:YES];
+    [_showFovTile setOn:YES animated:YES];
+    [_streamerTile setOn:NO animated:YES];
     [_fovSlider setValue:85.0f animated:YES];
     [_speedSlider setValue:0.35f animated:YES];
     [_headRateSlider setValue:40.0f animated:YES];
-    _aimPresetIndex = 0;
-    [_presetCycleButton setTitle:@"◂  Default  ▸" forState:UIControlStateNormal];
+    _selectedPresetIdx = -1;
+    [self dsUpdatePresetChipAppearance];
     [self dsSyncSettingsToReader];
 }
 
