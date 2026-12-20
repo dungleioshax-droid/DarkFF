@@ -699,6 +699,7 @@ static bool ds_ff_esp_name_dist_enabled(void);
 static bool ds_ff_esp_show_bots_enabled(void);
 static bool ds_ff_esp_skeleton_enabled(void);
 static bool ds_ff_esp_weapon_enabled(void);
+static bool ds_ff_aimbot_enabled(void);
 static bool ds_ff_silent_aim_enabled(void);
 static bool ds_ff_silent_show_fov_enabled(void);
 static float ds_ff_silent_fov(void);
@@ -710,6 +711,7 @@ static void ds_ff_esp_set_name_dist(bool v);
 static void ds_ff_esp_set_show_bots(bool v);
 static void ds_ff_esp_set_skeleton(bool v);
 static void ds_ff_esp_set_weapon(bool v);
+static void ds_ff_aimbot_set_enabled(bool v);
 static void ds_ff_silent_aim_set_enabled(bool v);
 static void ds_ff_silent_show_fov_set_enabled(bool v);
 static void ds_ff_silent_set_fov(float radiusPt);
@@ -724,6 +726,7 @@ static NSString * const kDSFFEspNameDistKey = @"ff_esp_name_dist";
 static NSString * const kDSFFEspShowBotsKey = @"ff_esp_show_bots";
 static NSString * const kDSFFEspSkeletonKey = @"ff_esp_skeleton";
 static NSString * const kDSFFEspWeaponKey = @"ff_esp_weapon";
+static NSString * const kDSFFAimbotKey = @"ff_aimbot";
 static NSString * const kDSFFSilentAimKey = @"ff_silent_aim";
 static NSString * const kDSFFSilentShowFovKey = @"ff_silent_show_fov";
 static NSString * const kDSFFSilentFovKey = @"ff_silent_fov";
@@ -823,6 +826,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     UISwitch *_skeletonSwitch;
     UILabel *_weaponLabel;
     UISwitch *_weaponSwitch;
+    UILabel *_aimbotLabel;
+    UISwitch *_aimbotSwitch;
     UILabel *_silentLabel;
     UISwitch *_silentSwitch;
     UILabel *_showFovLabel;
@@ -924,13 +929,16 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _weaponLabel = [self dsMakeRowLabel:@"ESP Weapon"];
     _weaponSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
 
+    _aimbotLabel = [self dsMakeRowLabel:@"Aimbot"];
+    _aimbotSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
+
     _silentLabel = [self dsMakeRowLabel:@"Silent Aim"];
     _silentSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
 
     _showFovLabel = [self dsMakeRowLabel:@"Show FOV"];
     _showFovSwitch = [self dsMakeRowSwitch:@selector(dsSettingSwitchChanged:)];
 
-    _fovLabel = [self dsMakeRowLabel:@"Silent FOV: 120"];
+    _fovLabel = [self dsMakeRowLabel:@"Aim FOV: 120"];
     _fovSlider = [[UISlider alloc] initWithFrame:CGRectZero];
     _fovSlider.minimumValue = 40.0f;
     _fovSlider.maximumValue = 280.0f;
@@ -994,13 +1002,14 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _botsSwitch.on = loadBoolDefault(kDSFFEspShowBotsKey, YES);
     _skeletonSwitch.on = loadBoolDefault(kDSFFEspSkeletonKey, YES);
     _weaponSwitch.on = loadBoolDefault(kDSFFEspWeaponKey, YES);
+    _aimbotSwitch.on = loadBoolDefault(kDSFFAimbotKey, NO);
     _silentSwitch.on = loadBoolDefault(kDSFFSilentAimKey, NO);
     _showFovSwitch.on = loadBoolDefault(kDSFFSilentShowFovKey, YES);
     id storedFov = [defaults objectForKey:kDSFFSilentFovKey];
     float fovVal = storedFov ? [storedFov floatValue] : 120.0f;
     if (!isfinite(fovVal) || fovVal < 40.0f || fovVal > 280.0f) fovVal = 120.0f;
     _fovSlider.value = fovVal;
-    _fovLabel.text = [NSString stringWithFormat:@"Silent FOV: %.0f", fovVal];
+    _fovLabel.text = [NSString stringWithFormat:@"Aim FOV: %.0f", fovVal];
 
     id storedAnchorX = [defaults objectForKey:kDSFFMenuAnchorXKey];
     id storedAnchorY = [defaults objectForKey:kDSFFMenuAnchorYKey];
@@ -1046,10 +1055,11 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_ff_esp_set_show_bots(_botsSwitch.on);
     ds_ff_esp_set_skeleton(_skeletonSwitch.on);
     ds_ff_esp_set_weapon(_weaponSwitch.on);
+    ds_ff_aimbot_set_enabled(_aimbotSwitch.on);
     ds_ff_silent_aim_set_enabled(_silentSwitch.on);
     ds_ff_silent_show_fov_set_enabled(_showFovSwitch.on);
     ds_ff_silent_set_fov(_fovSlider.value);
-    _fovLabel.text = [NSString stringWithFormat:@"Silent FOV: %.0f", _fovSlider.value];
+    _fovLabel.text = [NSString stringWithFormat:@"Aim FOV: %.0f", _fovSlider.value];
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:_espSwitch.on forKey:kDSFFEspEnabledKey];
@@ -1060,6 +1070,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [defaults setBool:_botsSwitch.on forKey:kDSFFEspShowBotsKey];
     [defaults setBool:_skeletonSwitch.on forKey:kDSFFEspSkeletonKey];
     [defaults setBool:_weaponSwitch.on forKey:kDSFFEspWeaponKey];
+    [defaults setBool:_aimbotSwitch.on forKey:kDSFFAimbotKey];
     [defaults setBool:_silentSwitch.on forKey:kDSFFSilentAimKey];
     [defaults setBool:_showFovSwitch.on forKey:kDSFFSilentShowFovKey];
     [defaults setFloat:_fovSlider.value forKey:kDSFFSilentFovKey];
@@ -1080,8 +1091,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     CGFloat boundsW = CGRectGetWidth(bounds);
     CGFloat boundsH = CGRectGetHeight(bounds);
     CGFloat panelW = MIN((CGFloat)236.0, MAX((CGFloat)204.0, boundsW - 28.0));
-    CGFloat maxPanelH = MAX((CGFloat)300.0, boundsH - 20.0);
-    CGFloat panelH = MIN((CGFloat)408.0, maxPanelH);
+    CGFloat maxPanelH = MAX((CGFloat)300.0, boundsH - 16.0);
+    CGFloat panelH = MIN((CGFloat)430.0, maxPanelH);
     CGFloat defaultPanelY = MIN((CGFloat)64.0,
         MAX((CGFloat)10.0, boundsH - panelH - 10.0));
     CGPoint buttonAnchor = _hasButtonAnchor
@@ -1124,13 +1135,13 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 
     NSArray<UILabel *> *labels = @[
         _espLabel, _boxLabel, _skeletonLabel, _weaponLabel, _lineLabel, _healthLabel,
-        _nameDistLabel, _botsLabel, _silentLabel, _showFovLabel
+        _nameDistLabel, _botsLabel, _aimbotLabel, _silentLabel, _showFovLabel
     ];
     NSArray<UISwitch *> *switches = @[
         _espSwitch, _boxSwitch, _skeletonSwitch, _weaponSwitch, _lineSwitch, _healthSwitch,
-        _nameDistSwitch, _botsSwitch, _silentSwitch, _showFovSwitch
+        _nameDistSwitch, _botsSwitch, _aimbotSwitch, _silentSwitch, _showFovSwitch
     ];
-    CGFloat rowStep = MIN((CGFloat)26.0, MAX((CGFloat)20.0, (CGRectGetHeight(pb) - 146.0) / (CGFloat)labels.count));
+    CGFloat rowStep = MIN((CGFloat)25.0, MAX((CGFloat)19.0, (CGRectGetHeight(pb) - 144.0) / (CGFloat)labels.count));
     for (NSUInteger i = 0; i < labels.count; i++) {
         CGFloat y = 38.0 + (CGFloat)i * rowStep;
         labels[i].frame = CGRectMake(13.0, y, pw - 82.0, 18.0);
@@ -1183,6 +1194,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _botsSwitch.on = YES;
     _skeletonSwitch.on = YES;
     _weaponSwitch.on = YES;
+    _aimbotSwitch.on = NO;
     _silentSwitch.on = NO;
     _showFovSwitch.on = YES;
     _fovSlider.value = 120.0f;
@@ -1538,9 +1550,9 @@ static void ds_hosted_apply_ff(void) {
     }
     ds_ff_set_viewport_size((float)width, (float)height);
 
-    // Draw Silent Aim FOV circle independently of ESP Master / enemy count.
+    // Draw Aim / Silent FOV circle independently of ESP Master / enemy count.
     if (g_ffFovCircleLayer) {
-        if (ds_ff_silent_aim_enabled() && ds_ff_silent_show_fov_enabled()) {
+        if ((ds_ff_aimbot_enabled() || ds_ff_silent_aim_enabled()) && ds_ff_silent_show_fov_enabled()) {
             CGFloat radius = (CGFloat)ds_ff_silent_fov();
             CGRect fovRect = CGRectMake(width * 0.5 - radius,
                                         height * 0.5 - radius,
