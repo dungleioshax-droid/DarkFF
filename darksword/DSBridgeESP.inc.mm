@@ -2098,7 +2098,8 @@ static unsigned ds_hosted_overlay_setup_on_main(void) {
     g_ffSkeletonLayer.lineCap = kCALineCapRound;
     g_ffSkeletonLayer.lineJoin = kCALineJoinRound;
     g_ffSkeletonKnockedLayer = ds_ff_make_shape_layer(
-        UIColor.orangeColor.CGColor, NULL, 1.3, scale, noAnim);
+        [UIColor colorWithRed:1.0 green:0.90 blue:0.10 alpha:1.0].CGColor,
+        NULL, 1.3, scale, noAnim);
     g_ffSkeletonKnockedLayer.lineCap = kCALineCapRound;
     g_ffSkeletonKnockedLayer.lineJoin = kCALineJoinRound;
 
