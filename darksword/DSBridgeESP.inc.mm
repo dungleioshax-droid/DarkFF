@@ -1144,10 +1144,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     UIView *_aimRowDivider;
     UILabel *_showFovLabel;
     DSGlassSwitch *_showFovSwitch;
-    UILabel *_presetCaptionLabel;
-    UIView *_presetTrack;
-    NSArray<DSGlassButton *> *_presetButtons;
-    NSInteger _selectedPresetIdx;
 
     UILabel *_speedTitleLabel;
     UILabel *_speedValueLabel;
@@ -1412,36 +1408,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _aimRowDivider = [self dsMakeDividerInView:_aimLeftCard];
     _showFovLabel = [self dsMakeRowLabel:@"Show FOV" inView:_aimLeftCard];
     _showFovSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_aimLeftCard];
-
-    _presetCaptionLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _presetCaptionLabel.text = @"Quick Preset";
-    _presetCaptionLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.68];
-    _presetCaptionLabel.font = [UIFont systemFontOfSize:10.0 weight:UIFontWeightSemibold];
-    [_aimLeftCard addSubview:_presetCaptionLabel];
-
-    _presetTrack = [[UIView alloc] initWithFrame:CGRectZero];
-    _presetTrack.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
-    _presetTrack.layer.cornerRadius = 10.0;
-    _presetTrack.layer.borderWidth = 0.8;
-    _presetTrack.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.24].CGColor;
-    [_aimLeftCard addSubview:_presetTrack];
-
-    NSArray<NSString *> *presetTitles = @[@"Low", @"Mid", @"High"];
-    NSMutableArray<DSGlassButton *> *pBtns = [NSMutableArray arrayWithCapacity:3];
-    for (NSUInteger i = 0; i < presetTitles.count; i++) {
-        DSGlassButton *b = [DSGlassButton buttonWithType:UIButtonTypeCustom];
-        b.tag = (NSInteger)i;
-        [b setTitle:presetTitles[i] forState:UIControlStateNormal];
-        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
-        b.layer.cornerRadius = 8.0;
-        b.layer.masksToBounds = YES;
-        [b addTarget:self action:@selector(dsPresetTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [_presetTrack addSubview:b];
-        [pBtns addObject:b];
-    }
-    _presetButtons = pBtns;
-    _selectedPresetIdx = -1;
 
     _speedTitleLabel = [self dsMakeRowLabel:@"Aim Speed" inView:_aimRightCard];
     _speedValueLabel = [self dsMakeRowLabel:@"35%" inView:_aimRightCard];
@@ -1780,7 +1746,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
                 ? [UIColor colorWithWhite:1.0 alpha:0.82].CGColor
                 : [UIColor colorWithWhite:1.0 alpha:0.24].CGColor;
         }
-        [self dsUpdatePresetButtons];
     };
 
     if (animated) {
@@ -1807,19 +1772,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         _quickStreamerButton.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.13];
         _quickStreamerButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.34].CGColor;
         _quickStreamerButton.tintColor = [UIColor colorWithWhite:1.0 alpha:0.86];
-    }
-}
-
-- (void)dsUpdatePresetButtons {
-    for (NSUInteger i = 0; i < _presetButtons.count; i++) {
-        BOOL sel = ((NSInteger)i == _selectedPresetIdx);
-        DSGlassButton *b = _presetButtons[i];
-        b.backgroundColor = sel
-            ? [(_currentAccentColor ?: [UIColor colorWithRed:0.22 green:0.76 blue:1.0 alpha:1.0]) colorWithAlphaComponent:0.46]
-            : UIColor.clearColor;
-        b.layer.borderWidth = sel ? 0.85 : 0.0;
-        b.layer.borderColor = sel ? [UIColor colorWithWhite:1.0 alpha:0.65].CGColor : UIColor.clearColor.CGColor;
-        [b setTitleColor:[UIColor colorWithWhite:1.0 alpha:(sel ? 1.0 : 0.72)] forState:UIControlStateNormal];
     }
 }
 
@@ -2052,15 +2004,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         _showFovLabel.frame = CGRectMake(12.0, 67.0, MAX(20.0, leftW - 70.0), rH);
         _showFovSwitch.frame = CGRectMake(leftW - 56.0, 67.0 + (rH - 24.0) * 0.5, 44.0, 24.0);
 
-        CGFloat trackH = 30.0;
-        CGFloat trackY = MAX(124.0, vh - trackH - 12.0);
-        _presetCaptionLabel.frame = CGRectMake(12.0, trackY - 17.0, leftW - 24.0, 14.0);
-        _presetTrack.frame = CGRectMake(12.0, trackY, MAX(40.0, leftW - 24.0), trackH);
-        CGFloat segW = CGRectGetWidth(_presetTrack.bounds) / 3.0;
-        for (NSUInteger i = 0; i < _presetButtons.count; i++) {
-            _presetButtons[i].frame = CGRectInset(CGRectMake((CGFloat)i * segW, 0.0, segW, trackH), 2.0, 2.0);
-        }
-
         CGFloat sTop = 32.0;
         CGFloat sBlock = MAX(42.0, (vh - sTop - 8.0) / 3.0);
         NSArray<UILabel *> *tLabels = @[_speedTitleLabel, _fovTitleLabel, _headTitleLabel];
@@ -2225,21 +2168,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 
 - (void)dsSliderChanged:(UISlider *)sender {
     (void)sender;
-    _selectedPresetIdx = -1;
-    [self dsUpdatePresetButtons];
-    [self dsSyncSettingsToReader];
-}
-
-- (void)dsPresetTapped:(UIButton *)sender {
-    NSInteger idx = MIN(MAX(sender.tag, 0), 2);
-    _selectedPresetIdx = idx;
-    const float fovs[3]   = { 75.0f, 110.0f, 160.0f };
-    const float speeds[3] = { 0.28f, 0.45f,  0.75f  };
-    const float heads[3]  = { 30.0f, 50.0f,  80.0f  };
-    [_fovSlider setValue:fovs[idx] animated:YES];
-    [_speedSlider setValue:speeds[idx] animated:YES];
-    [_headRateSlider setValue:heads[idx] animated:YES];
-    [self dsUpdatePresetButtons];
     [self dsSyncSettingsToReader];
 }
 
@@ -2263,7 +2191,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [_fovSlider setValue:85.0f animated:YES];
     [_speedSlider setValue:0.35f animated:YES];
     [_headRateSlider setValue:40.0f animated:YES];
-    _selectedPresetIdx = -1;
     [self dsApplyThemeIndex:0 animated:YES];
     [self dsSyncSettingsToReader];
 }

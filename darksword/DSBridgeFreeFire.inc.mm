@@ -1,8 +1,3 @@
-// DSBridgeFreeFire.inc.mm
-// Free Fire (Unity IL2CPP, UnityFramework) external memory reader.
-// Offsets verified against DUMPFF/dump.cs, DUMPFF/il2cpp.h, and DUMPFF/script.json.
-// Included by DSBridge.mm after DSBridgeESP.inc.mm.
-
 #pragma mark - Free Fire metadata (from DUMPFF)
 
 extern "C" int proc_regionfilename(pid_t pid, uint64_t address,
@@ -18,104 +13,102 @@ static const char * const kDSFFTargetProcessNames[] = {
     "com.dts.freefiremax",
 };
 
-// DUMPFF/script.json TypeInfo RVAs
-static const uint64_t kDSFFGameFacadeTypeInfoRva = 0x0BA0F5A8ULL;           // COW.GameFacade_TypeInfo
-static const uint64_t kDSFFTrainingOnlineTypeInfoRva = 0x0BA0D788ULL;       // COW.GamePlay.EIJPMNHLIFK_TypeInfo
-static const uint64_t kDSFFTrainingOfflineTypeInfoRva = 0x0BA07EB8ULL;      // COW.GamePlay.BCNDIAAEEGK_TypeInfo
-static const uint64_t kDSFFTrainingDummyTypeInfoRva = 0x0BA165D0ULL;        // COW.GamePlay.Player_TrainingHumanTarget_TypeInfo
-static const uint64_t kDSFFTrainingStandDummyTypeInfoRva = 0x0BA165D8ULL;   // COW.GamePlay.Player_TrainingHumanTarget_Stand_TypeInfo
-static const uint64_t kDSFFNetworkAIPawnTypeInfoRva = 0x0BA14CA0ULL;        // COW.GamePlay.NetworkAIPawn_TypeInfo
-// DUMPFF/il2cpp.h: Il2CppClass.static_fields offset
+static const uint64_t kDSFFGameFacadeTypeInfoRva = 0x0BA0F5A8ULL;
+static const uint64_t kDSFFTrainingOnlineTypeInfoRva = 0x0BA0D788ULL;
+static const uint64_t kDSFFTrainingOfflineTypeInfoRva = 0x0BA07EB8ULL;
+static const uint64_t kDSFFTrainingDummyTypeInfoRva = 0x0BA165D0ULL;
+static const uint64_t kDSFFTrainingStandDummyTypeInfoRva = 0x0BA165D8ULL;
+static const uint64_t kDSFFNetworkAIPawnTypeInfoRva = 0x0BA14CA0ULL;
+
 static const uint64_t kDSFFIl2CppStaticFieldsOffset = 0xB8ULL;
-// COW.GameFacade static fields
+
 static const uint64_t kDSFFGameFacadeCurrentGameOffset = 0x00ULL;
 static const uint64_t kDSFFGameFacadeCurrentMatchGameOffset = 0x08ULL;
-// COW.MatchGame instance fields
+
 static const uint64_t kDSFFMatchGameMatchOffset = 0x90ULL;
 static const uint64_t kDSFFMatchGameCameraMgrOffset = 0xE0ULL;
-// COW.GamePlay.CameraControllerManager instance fields
+
 static const uint64_t kDSFFCameraMgrMainCameraOffset = 0x20ULL;
 static const uint64_t kDSFFCameraMgrFallbackCameraOffset = 0x28ULL;
-// COW.GamePlay.HGLGCJPLLHH (Match) instance fields
+
 static const uint64_t kDSFFMatchLocalPlayerOffset = 0xD8ULL;
 static const uint64_t kDSFFMatchLocalPlayerIdOffset = 0xE0ULL;
 static const uint64_t kDSFFMatchPlayersByIdDictOffset = 0x128ULL;
 static const uint64_t kDSFFMatchPlayersByByteDictOffset = 0x148ULL;
-static const uint64_t kDSFFMatchPlayersExtraDictOffset = 0x150ULL; // OKGJOOPKCKB
-static const uint64_t kDSFFMatchPlayerListOffset = 0x158ULL;       // HLHCOMMNLML
-static const uint64_t kDSFFMatchPlayerList2Offset = 0x160ULL;      // ALHEBBHGDNM
-static const uint64_t kDSFFMatchAIPawnsDictOffset = 0x168ULL;      // CNDCNGBEJBA: Dictionary<HMGPJFPFGNN, NetworkAIPawn>
-static const uint64_t kDSFFMatchTeamsByByteDictOffset = 0x180ULL; // KAEFOOJEJLP: Dictionary<byte, MatchTeam>
-// COW.GamePlay.NetworkAIPawn instance fields
-static const uint64_t kDSFFAIPawnNickNameOffset = 0xD8ULL;         // ELAEOPJOCGD
-static const uint64_t kDSFFAIPawnHeadNodeOffset = 0xE8ULL;         // BOABJPBOPBA
-static const uint64_t kDSFFAIPawnHipNodeOffset = 0xF0ULL;          // GPGBNJFKDKB
-// COW.GamePlay.MatchTeam instance fields
-static const uint64_t kDSFFMatchTeamPlayersDict1Offset = 0x88ULL; // JFNFNLGEFGD: Dictionary<HMGPJFPFGNN, Player>
-static const uint64_t kDSFFMatchTeamPlayersDict2Offset = 0x90ULL; // DLAEFFPGHCI: Dictionary<HMGPJFPFGNN, Player>
-static const uint64_t kDSFFMatchTeamPlayersDict3Offset = 0xA0ULL; // HDKADNJMHPB: Dictionary<HMGPJFPFGNN, Player>
-// UnityEngine.Object / System.String / GCommon.TransformNode
+static const uint64_t kDSFFMatchPlayersExtraDictOffset = 0x150ULL;
+static const uint64_t kDSFFMatchPlayerListOffset = 0x158ULL;
+static const uint64_t kDSFFMatchPlayerList2Offset = 0x160ULL;
+static const uint64_t kDSFFMatchAIPawnsDictOffset = 0x168ULL;
+static const uint64_t kDSFFMatchTeamsByByteDictOffset = 0x180ULL;
+
+static const uint64_t kDSFFAIPawnNickNameOffset = 0xD8ULL;
+static const uint64_t kDSFFAIPawnHeadNodeOffset = 0xE8ULL;
+static const uint64_t kDSFFAIPawnHipNodeOffset = 0xF0ULL;
+
+static const uint64_t kDSFFMatchTeamPlayersDict1Offset = 0x88ULL;
+static const uint64_t kDSFFMatchTeamPlayersDict2Offset = 0x90ULL;
+static const uint64_t kDSFFMatchTeamPlayersDict3Offset = 0xA0ULL;
+
 static const uint64_t kDSFFUnityObjectCachedPtrOffset = 0x10ULL;
 static const uint64_t kDSFFTransformNodeTransformOffset = 0x10ULL;
 static const uint64_t kDSFFStringLengthOffset = 0x10ULL;
 static const uint64_t kDSFFStringFirstCharOffset = 0x14ULL;
-// GCommon.Entity / ReplicationEntity / COW.GamePlay.Player
+
 static const uint64_t kDSFFEntityRecycleOffset = 0x28ULL;
-static const uint64_t kDSFFEntityCachedTransformNodeDicOffset = 0x48ULL; // Dictionary<string, ITransformNode>
+static const uint64_t kDSFFEntityCachedTransformNodeDicOffset = 0x48ULL;
 static const uint64_t kDSFFEntityCachedTransformOffset = 0x58ULL;
 static const uint64_t kDSFFEntityPRIDataPoolOffset = 0x70ULL;
-static const uint64_t kDSFFPlayerIsFrozenKnockDownOffset = 0xE8ULL;      // COW.GamePlay.Player.IsFrozenKnockDown
-static const uint64_t kDSFFPlayerIsKnockedDownBleedOffset = 0x13C8ULL;   // COW.GamePlay.Player.IsKnockedDownBleed
-static const uint64_t kDSFFPlayerIsKnockDownBleedingGSOffset = 0x13C9ULL;// COW.GamePlay.Player.IsKnockDownBleedingFromGS
+static const uint64_t kDSFFPlayerIsFrozenKnockDownOffset = 0xE8ULL;
+static const uint64_t kDSFFPlayerIsKnockedDownBleedOffset = 0x13C8ULL;
+static const uint64_t kDSFFPlayerIsKnockDownBleedingGSOffset = 0x13C9ULL;
 static const uint64_t kDSFFPlayerIdStructOffset = 0x480ULL;
-static const uint64_t kDSFFPlayerMainCamTransformOffset = 0x460ULL;      // COW.GamePlay.Player.MainCameraTransform
+static const uint64_t kDSFFPlayerMainCamTransformOffset = 0x460ULL;
 static const uint64_t kDSFFPlayerIdTeamIdSubOffset = 0x04ULL;
 static const uint64_t kDSFFPlayerNickNameOffset = 0x508ULL;
 static const uint64_t kDSFFPlayerOriginalNickNameOffset = 0x510ULL;
 static const uint64_t kDSFFPlayerIsClientBotOffset = 0x518ULL;
-static const uint64_t kDSFFPlayerAimRotPrimaryOffset = 0x5C8ULL;         // COW.GamePlay.Player.KPJBJIPPDEA (right after AimCount)
-static const uint64_t kDSFFPlayerActiveWeaponOffset = 0x678ULL;    // ActiveUISightingWeapon (LLKBKJNHFAO)
-static const uint64_t kDSFFPlayerAimRotBackingOffset = 0x68CULL;         // COW.GamePlay.Player.<FABFBCAOJLP>k__BackingField
-static const uint64_t kDSFFPlayerFallbackWeaponOffset = 0x1970ULL; // CEMHJOIHAHH (LLKBKJNHFAO)
-static const uint64_t kDSFFPlayerLastFireBtnDownTimeOffset = 0x19ECULL;  // COW.GamePlay.Player.LastFireBtnDownTime
-static const uint64_t kDSFFPlayerCurrentAimRotOffset = 0x1C94ULL;        // COW.GamePlay.Player.m_CurrentAimRotation
-static const uint64_t kDSFFWeaponItemIdOffset = 0x10ULL;           // DJKGFKKGLKK.HJPOPLNIOEA
-static const uint64_t kDSFFWeaponNameStrOffset = 0x18ULL;          // DJKGFKKGLKK.JANJDCFJMDH
+static const uint64_t kDSFFPlayerAimRotPrimaryOffset = 0x5C8ULL;
+static const uint64_t kDSFFPlayerActiveWeaponOffset = 0x678ULL;
+static const uint64_t kDSFFPlayerAimRotBackingOffset = 0x68CULL;
+static const uint64_t kDSFFPlayerFallbackWeaponOffset = 0x1970ULL;
+static const uint64_t kDSFFPlayerLastFireBtnDownTimeOffset = 0x19ECULL;
+static const uint64_t kDSFFPlayerCurrentAimRotOffset = 0x1C94ULL;
+static const uint64_t kDSFFWeaponItemIdOffset = 0x10ULL;
+static const uint64_t kDSFFWeaponNameStrOffset = 0x18ULL;
 static const uint64_t kDSFFPlayerHeadNodeOffset = 0x718ULL;
 static const uint64_t kDSFFPlayerHipNodeOffset = 0x720ULL;
-static const uint64_t kDSFFPlayerWorkData1Offset = 0x8A0ULL;             // COW.GamePlay.Player.BDINPCKJMML (BFLJELIKOKO)
-static const uint64_t kDSFFPlayerWorkData2Offset = 0x8B0ULL;             // COW.GamePlay.Player.LNOLMFBBDED (NAEPGDMBJPC)
-static const uint64_t kDSFFWorkData1FireCmdOffset = 0x28ULL;             // BFLJELIKOKO.GNDGHNNDDIN (JDGEPLPBDMC)
-static const uint64_t kDSFFWorkData2FireCmdOffset = 0x20ULL;             // NAEPGDMBJPC.HLMELJHPDDI (JDGEPLPBDMC)
-static const uint64_t kDSFFFireCmdStateOffset = 0x10ULL;                 // JDGEPLPBDMC.OEBEEPDIKDK (0=NONE, 1=FIRING, 2=CANCEL)
-static const uint64_t kDSFFPlayerVisibleMaskObjOffset = 0xB68ULL;        // BitArrayBoolean BCPEOONICPE
-// EIJPMNHLIFK (Online Training MatchGame) & BCNDIAAEEGK (Offline Training MatchGame)
-static const uint64_t kDSFFTrainingOnlineQueue1Offset = 0x4C8ULL; // Queue<Player_TrainingHumanTarget>
-static const uint64_t kDSFFTrainingOnlineQueue2Offset = 0x4D0ULL; // Queue<Player_TrainingHumanTarget>
-static const uint64_t kDSFFTrainingOnlineStandListOffset = 0x4D8ULL; // List<Player_TrainingHumanTarget_Stand>
+static const uint64_t kDSFFPlayerWorkData1Offset = 0x8A0ULL;
+static const uint64_t kDSFFPlayerWorkData2Offset = 0x8B0ULL;
+static const uint64_t kDSFFWorkData1FireCmdOffset = 0x28ULL;
+static const uint64_t kDSFFWorkData2FireCmdOffset = 0x20ULL;
+static const uint64_t kDSFFFireCmdStateOffset = 0x10ULL;
+static const uint64_t kDSFFPlayerVisibleMaskObjOffset = 0xB68ULL;
+
+static const uint64_t kDSFFTrainingOnlineQueue1Offset = 0x4C8ULL;
+static const uint64_t kDSFFTrainingOnlineQueue2Offset = 0x4D0ULL;
+static const uint64_t kDSFFTrainingOnlineStandListOffset = 0x4D8ULL;
 static const uint64_t kDSFFTrainingOfflineQueue1Offset = 0x2A0ULL;
 static const uint64_t kDSFFTrainingOfflineQueue2Offset = 0x2A8ULL;
 static const uint64_t kDSFFTrainingOfflineStandListOffset = 0x2B0ULL;
-// GCommon.ReplicationDataPool / ReplicationDataPoolUnsafe
+
 static const uint64_t kDSFFDataPoolDatasOffset = 0x10ULL;
 static const uint64_t kDSFFDataPoolMaxVarCountOffset = 0x18ULL;
 static const uint64_t kDSFFReplicationDataValueOffset = 0x18ULL;
-// ELEDMAJOCEG (Player PRI indices)
+
 static const uint32_t kDSFFPriCurHpIndex = 0;
 static const uint32_t kDSFFPriMaxHpIndex = 1;
 static const uint32_t kDSFFPriItemOnHandIndex = 4;
 static const uint32_t kDSFFPriStatusIndex = 11;
-static const uint32_t kDSFFPriFiringStatusIndex = 21;                    // ELEDMAJOCEG.EPRI_PLAYER_FIRING_STATUS
+static const uint32_t kDSFFPriFiringStatusIndex = 21;
 static const uint32_t kDSFFPriFactionIdIndex = 34;
 static const uint32_t kDSFFPriTrainingZoneIndex = 37;
 static const uint32_t kDSFFPriHideIndex = 40;
 static const uint32_t kDSFFPriIsKnockDownIndex = 265;
-// Unity native Transform internals (iOS arm64)
+
 static const uint64_t kDSFFNativeTransformAccessOffset = 0x38ULL;
 static const uint64_t kDSFFTransformHierarchyLocalTransformsOffset = 0x18ULL;
 static const uint64_t kDSFFTransformHierarchyParentIndicesOffset = 0x20ULL;
 
-// Managed IL2CPP array/list/dictionary offsets (64-bit, Il2CppObject = 0x10)
 static const uint64_t kDSFFArrayLengthOffset = 0x18ULL;
 static const uint64_t kDSFFArrayDataOffset = 0x20ULL;
 static const uint64_t kDSFFListItemsOffset = 0x10ULL;
@@ -135,9 +128,8 @@ typedef struct {
     DSFFVec4 pos;
     DSFFVec4 rot;
     DSFFVec4 scale;
-} DSFFUnityTRS; // 48 bytes
+} DSFFUnityTRS;
 
-// Runtime state (bridge-queue confined unless atomic/locked)
 static uint64_t g_dsffProc = 0;
 static uint32_t g_dsffPid = 0;
 static uint64_t g_dsffVmMap = 0;
@@ -162,7 +154,6 @@ static bool g_dsffBurstAimHead = false;
 static DSFFVec3 g_dsffBurstJitter = {};
 static CFAbsoluteTime g_dsffNextBoneRollAt = 0.0;
 
-// Diagnostic status (written by bridge queue, read by menu on main thread)
 static os_unfair_lock g_dsffStatusLock = OS_UNFAIR_LOCK_INIT;
 static char g_dsffStatusBuf[128] = "Waiting for Free Fire...";
 
@@ -185,7 +176,6 @@ static void ds_ff_copy_status(char *outBuf, size_t outCap) {
     os_unfair_lock_unlock(&g_dsffStatusLock);
 }
 
-// Shared projected player snapshot (written by bridge queue, read by main thread)
 static os_unfair_lock g_dsffSnapshotLock = OS_UNFAIR_LOCK_INIT;
 static DSFFProjectedPlayer g_dsffProjectedPlayers[kDSFFMaxPlayers] = {};
 static int g_dsffProjectedPlayerCount = 0;
@@ -193,7 +183,6 @@ static int g_dsffTotalEnemyCount = 0;
 static uint64_t g_dsffPublishedEpoch = 0;
 static std::atomic<bool> g_dsffHasSource(false);
 
-// ESP feature settings (atomics, driven by DSESPMenuViewController)
 static std::atomic<bool> g_dsffEspEnabled(true);
 static std::atomic<bool> g_dsffEspBox(true);
 static std::atomic<bool> g_dsffEspLine(true);
@@ -423,7 +412,6 @@ static void ds_ff_watch_target_pid(uint32_t pid) {
     dispatch_resume(g_dsffProcWatcher);
 }
 
-// Identify UnityFramework Mach-O dylib by inspecting LC_ID_DYLIB in memory.
 static BOOL ds_ff_is_unity_framework_header(uint64_t vmMap, uint64_t base) {
     struct mach_header_64 header = {};
     if (!ds_debug_read_bytes(vmMap, base, &header, sizeof(header)) ||
@@ -473,7 +461,6 @@ static uint64_t ds_ff_find_unity_framework_base(uint64_t vmMap, uint32_t pid) {
     regions = g_debugVMRegions;
     os_unfair_lock_unlock(&g_debugVMRegionsLock);
 
-    // First pass: check proc_regionfilename if available (very fast).
     char pathBuf[1024];
     for (const DSDebugVMRegion &region : regions) {
         if (region.end - region.start < 0x100000ULL) continue;
@@ -487,13 +474,10 @@ static uint64_t ds_ff_find_unity_framework_base(uint64_t vmMap, uint32_t pid) {
         }
     }
 
-    // Second pass: scan Mach-O MH_DYLIB headers by descending region size.
-    // UnityFramework __TEXT is >64 MB, so checking large regions first finds it
-    // in 1-2 page maps without thrashing the shared-page cache.
     static const uint64_t kMinSizes[] = {
-        0x4000000ULL, // >= 64 MB
-        0x1000000ULL, // >= 16 MB
-        0x0100000ULL, // >= 1 MB
+        0x4000000ULL,
+        0x1000000ULL,
+        0x0100000ULL,
     };
     for (size_t pass = 0; pass < sizeof(kMinSizes) / sizeof(kMinSizes[0]); pass++) {
         uint64_t minSize = kMinSizes[pass];
@@ -708,16 +692,13 @@ static bool ds_ff_vp_matrix_structural_ok(const float m[16]) {
     for (int i = 0; i < 16; i++) {
         if (!isfinite(m[i]) || fabsf(m[i]) > 1e6f) return false;
     }
-    // In a perspective ViewProjection (WorldToClip) column-major matrix,
-    // the W-row (m[3], m[7], m[11]) is +/- the unit camera forward vector.
+
     float wLen = sqrtf(m[3] * m[3] + m[7] * m[7] + m[11] * m[11]);
     if (!isfinite(wLen) || wLen < 0.85f || wLen > 1.15f) return false;
 
-    // Reject pure Projection matrices (which have zero translation in col 3: m[12], m[13], m[15] == 0).
     float transMag = fabsf(m[12]) + fabsf(m[13]) + fabsf(m[15]);
     if (transMag < 0.05f) return false;
 
-    // X and Y rows must have non-trivial scale (focal length).
     float xLen = sqrtf(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
     float yLen = sqrtf(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]);
     if (xLen < 0.2f || xLen > 50.0f || yLen < 0.2f || yLen > 50.0f) return false;
@@ -727,7 +708,7 @@ static bool ds_ff_vp_matrix_structural_ok(const float m[16]) {
 static bool ds_ff_project_world_to_screen(const float vp[16], const DSFFVec3 &world,
                                           float *outU, float *outV,
                                           float *outClipW = NULL) {
-    // Unity column-major Matrix4x4: clip = VP * (x, y, z, 1)
+
     float clipX = vp[0] * world.x + vp[4] * world.y + vp[8]  * world.z + vp[12];
     float clipY = vp[1] * world.x + vp[5] * world.y + vp[9]  * world.z + vp[13];
     float clipW = vp[3] * world.x + vp[7] * world.y + vp[11] * world.z + vp[15];
@@ -748,7 +729,6 @@ static bool ds_ff_read_camera_vp(uint64_t nativeCamera,
                                  float outVP[16]) {
     if (!ds_ff_valid(nativeCamera)) return false;
 
-    // Reuse cached offset if valid (re-verify once localPos becomes available).
     if (g_dsffCameraMatrixDetected && g_dsffCachedNativeCamera == nativeCamera &&
         (g_dsffCameraMatrixVerifiedWithLocal || !refLocalPos)) {
         float raw[16] = {};
@@ -773,8 +753,7 @@ static bool ds_ff_read_camera_vp(uint64_t nativeCamera,
                 return true;
             }
         }
-        // Debounce transient mid-frame writes / ADS switches so the camera offset
-        // never jumps to a different matrix (e.g. previous-frame or shadow matrix).
+
         if (++g_dsffCameraMissCount < 5) {
             return false;
         }
@@ -783,10 +762,6 @@ static bool ds_ff_read_camera_vp(uint64_t nativeCamera,
         g_dsffCameraMatrixVerifiedWithLocal = false;
     }
 
-    // Scan nativeCamera + 0x80 .. + 0x400 in a single read (896 bytes) to locate
-    // the exact live WorldToClip (ViewProjection) matrix.
-    // Prefer the EARLIEST valid offset in Camera (m_WorldToClipMatrix precedes
-    // m_PreviousViewProjectionMatrix, avoiding 1-frame lag behind running enemies).
     static const uint64_t kScanBase = 0x80ULL;
     static const size_t kScanSize = 0x380;
     uint8_t buf[kScanSize] = {};
@@ -820,7 +795,7 @@ static bool ds_ff_read_camera_vp(uint64_t nativeCamera,
                 if (!ds_ff_project_world_to_screen(m, probePos, &u, &v, &w)) continue;
                 if (w < 0.25f || w > 45.0f) continue;
                 if (u < 0.05f || u > 0.95f || v < 0.05f || v > 0.95f) continue;
-                // First valid live WorldToClip matrix wins (earliest offset).
+
                 found = true;
                 bestOffset = kScanBase + off;
                 bestTransposed = (t != 0);
@@ -849,7 +824,6 @@ static bool ds_ff_read_camera_vp(uint64_t nativeCamera,
         return true;
     }
 
-    // Fallback: View + Projection pair at 0x80.
     float vp[16] = {};
     ds_ff_mul_mat4((const float *)(buf + 64), (const float *)buf, vp);
     if (ds_ff_vp_matrix_structural_ok(vp)) {
@@ -883,8 +857,6 @@ static bool ds_ff_read_pri_i32(uint64_t priDataPool, uint32_t varIndex, int32_t 
         datasArray + kDSFFArrayDataOffset + (uint64_t)varIndex * sizeof(uint64_t));
     if (!ds_ff_valid(entryPtr)) return false;
 
-    // Works for both PRIDataPool (inline union at +0x18) and PRIDataPoolUnsafe
-    // (void* pointer to value at +0x18).
     uint64_t rawVal = ds_ff_read_ptr(entryPtr + kDSFFReplicationDataValueOffset);
     if (ds_ff_valid(rawVal)) {
         int32_t deref = 0;
@@ -914,7 +886,7 @@ static void ds_ff_read_il2cpp_string(uint64_t strPtr, char *outBuf, size_t outCa
     for (int32_t i = 0; i < toRead && outIdx + 1 < outCap; i++) {
         uint32_t cp = utf16[i];
         if (cp == 0) break;
-        if (cp < 0x20) continue; // skip control chars
+        if (cp < 0x20) continue;
         if (cp >= 0xD800 && cp <= 0xDBFF && (i + 1) < toRead) {
             uint16_t lo = utf16[i + 1];
             if (lo >= 0xDC00 && lo <= 0xDFFF) {
@@ -960,8 +932,6 @@ static int ds_ff_collect_players_from_byte_dict(uint64_t dictPtr, uint64_t outPl
     if (maxLen == 0 || maxLen > 512) return 0;
     int limit = (int)MIN((uint64_t)count, maxLen);
 
-    // Dictionary.Entry<byte, Player>:
-    // int32 hashCode (+0x00), int32 next (+0x04), uint8 key (+0x08), pad (+0x09..0x0F), Player* value (+0x10)
     struct {
         int32_t hashCode;
         int32_t next;
@@ -992,7 +962,6 @@ static int ds_ff_collect_players_from_id_dict(uint64_t dictPtr, uint64_t outPlay
     if (maxLen == 0 || maxLen > 512) return 0;
     int limit = (int)MIN((uint64_t)count, maxLen);
 
-    // Dictionary.Entry<HMGPJFPFGNN (24 bytes), Player>: stride = 40 bytes (0x28)
     struct {
         int32_t hashCode;
         int32_t next;
@@ -1039,7 +1008,7 @@ static void ds_ff_read_il2cpp_class_name(uint64_t objPtr, char *outName, size_t 
     if (!ds_ff_valid(objPtr)) return;
     uint64_t klass = ds_ff_read_ptr(objPtr);
     if (!ds_ff_valid(klass)) return;
-    uint64_t namePtr = ds_ff_read_ptr(klass + 0x10ULL); // Il2CppClass_1.name
+    uint64_t namePtr = ds_ff_read_ptr(klass + 0x10ULL);
     if (!ds_ff_valid(namePtr)) return;
     if (!ds_ff_read(namePtr, outName, outCap - 1)) {
         outName[0] = '\0';
@@ -1055,7 +1024,7 @@ static bool ds_ff_object_is_typeinfo(uint64_t objPtr, uint64_t typeInfoRva) {
     uint64_t klass = ds_ff_read_ptr(objPtr);
     for (int depth = 0; depth < 8 && ds_ff_valid(klass); depth++) {
         if (klass == targetKlass) return true;
-        uint64_t parent = ds_ff_read_ptr(klass + 0x58ULL); // Il2CppClass_1.parent
+        uint64_t parent = ds_ff_read_ptr(klass + 0x58ULL);
         if (parent == klass) break;
         klass = parent;
     }
@@ -1074,7 +1043,7 @@ static bool ds_ff_object_inherits_class(uint64_t objPtr, const char *targetName)
                 if (strcmp(nameBuf, targetName) == 0) return true;
             }
         }
-        uint64_t parent = ds_ff_read_ptr(klass + 0x58ULL); // Il2CppClass_1.parent
+        uint64_t parent = ds_ff_read_ptr(klass + 0x58ULL);
         if (parent == klass) break;
         klass = parent;
     }
@@ -1083,7 +1052,7 @@ static bool ds_ff_object_inherits_class(uint64_t objPtr, const char *targetName)
 
 static int ds_ff_collect_players_from_queue(uint64_t queuePtr, uint64_t outPlayers[kDSFFMaxPlayers]) {
     if (!ds_ff_valid(queuePtr)) return 0;
-    // System.Collections.Generic.Queue<T>: _array (+0x10), _head (+0x18), _tail (+0x1C), _size (+0x20)
+
     uint64_t arrPtr = ds_ff_read_ptr(queuePtr + 0x10ULL);
     if (!ds_ff_valid(arrPtr)) return 0;
 
@@ -1113,10 +1082,6 @@ static void ds_ff_merge_unique_players(uint64_t dst[kDSFFMaxPlayers], int *dstCo
     }
 }
 
-// Check Player.BCPEOONICPE (BitArrayBoolean at +0xB68):
-// m_Value (+0x10), m_InitialValue (+0x14), m_Mode (+0x18: 0=AND_TRUE, 1=OR_TRUE).
-// Only check ALIVE(32) | ZoneChange(512) | LEAVING(131072) so enemies behind
-// walls (CAMERA/DynamicPVS) still show, while dead/other-zone/leaving ghosts are hidden.
 static bool ds_ff_player_is_hidden_by_vis_mask(uint64_t player) {
     uint64_t visObj = ds_ff_read_ptr(player + kDSFFPlayerVisibleMaskObjOffset);
     if (!ds_ff_valid(visObj)) return false;
@@ -1129,7 +1094,6 @@ static bool ds_ff_player_is_hidden_by_vis_mask(uint64_t player) {
     return false;
 }
 
-// Collect all teammate Player* pointers from Match.KAEFOOJEJLP (Dictionary<byte, MatchTeam>)
 static int ds_ff_collect_local_teammates(uint64_t match, uint64_t localPlayer,
                                          uint64_t outTeammates[32]) {
     if (!ds_ff_valid(match) || !ds_ff_valid(localPlayer)) return 0;
@@ -1187,10 +1151,6 @@ static bool ds_ff_is_in_ptr_list(uint64_t ptr, const uint64_t *list, int count) 
     return false;
 }
 
-// Read anatomically exact skeleton by walking EVERY intermediate Unity rig joint
-// (Neck, Spine, Clavicles, Knees, Thighs) from Player's cached bone nodes
-// (0x718..0x7B0) up through TransformHierarchy.parentIndices to Hips (0x720).
-// Named humanoid bone slots resolved from Entity.m_cachedTransformNodeDic (Entity + 0x48)
 enum DSFFBoneSlot : int {
     DSFFBoneHead = 0,
     DSFFBoneNeck,
@@ -1278,7 +1238,7 @@ static bool ds_ff_read_named_bones(uint64_t entity, DSFFNamedBones *out) {
         ds_ff_read_il2cpp_string(entries[i].key, keyBuf, sizeof(keyBuf));
         int slot = ds_ff_match_bone_slot(keyBuf);
         if (slot < 0) continue;
-        // Prefer Ankle over Toe for foot if Ankle was already populated
+
         if (out->nodePtr[slot] &&
             (strcmp(keyBuf, "bone_LeftToe") == 0 || strcmp(keyBuf, "bone_RightToe") == 0)) {
             continue;
@@ -1301,8 +1261,7 @@ static bool ds_ff_read_player_head_pos(uint64_t player,
         ds_ff_read_transform_node_pos(named.nodePtr[DSFFBoneHead], outHead)) {
         return true;
     }
-    // Fallback: scan primaryNodes[0..19] and pick the highest valid joint
-    // (0x718 alone is NOT guaranteed to be bone_Head on all character skins).
+
     uint64_t nodes[20] = {};
     if (ds_ff_read(player + kDSFFPlayerHeadNodeOffset, nodes, sizeof(nodes))) {
         bool found = false;
@@ -1337,7 +1296,6 @@ static void ds_ff_read_player_skeleton(uint64_t player,
     dst.skelHeadV = 0.0f;
     dst.skelHeadR = 0.0f;
 
-    // 1. Primary path: exact named humanoid bones from Entity.m_cachedTransformNodeDic.
     DSFFVec3 bPos[DSFFBoneCount] = {};
     float bU[DSFFBoneCount] = {};
     float bV[DSFFBoneCount] = {};
@@ -1353,7 +1311,7 @@ static void ds_ff_read_player_skeleton(uint64_t player,
             bValid[s] = ds_ff_read_transform_node_pos(named.nodePtr[s], &bPos[s]);
         }
         if (bValid[s]) {
-            // Reject outliers far from player root (> 2.3m)
+
             float dx = bPos[s].x - rootPos.x;
             float dy = bPos[s].y - (rootPos.y + 0.9f);
             float dz = bPos[s].z - rootPos.z;
@@ -1368,9 +1326,6 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         }
     }
 
-    // Guard against ground-root Pelvis / bogus Spine stabbing straight down to the floor:
-    // if both thighs are valid and Pelvis is missing or sits abnormally low (ground root),
-    // synthesize Pelvis at the anatomical hip midpoint (LThigh + RThigh) * 0.5.
     if (bValid[DSFFBoneLThigh] && bValid[DSFFBoneRThigh]) {
         float minThighY = fminf(bPos[DSFFBoneLThigh].y, bPos[DSFFBoneRThigh].y);
         if (!bValid[DSFFBonePelvis] || bPos[DSFFBonePelvis].y < minThighY - 0.12f) {
@@ -1398,7 +1353,6 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         }
     }
 
-    // Set 3D-perspective-scaled head circle from exact bone_Head!
     if (bValid[DSFFBoneHead]) {
         const DSFFVec3 &hp = bPos[DSFFBoneHead];
         DSFFVec3 headCenter = { hp.x, hp.y + 0.08f, hp.z };
@@ -1453,8 +1407,6 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         }
     }
 
-    // 2. Fallback path: walk TransformHierarchy parent chains for primaryNodes[0..19]
-    //    using the true LCA root and picking the highest bone as Head if bone_Head wasn't named.
     uint64_t primaryNodes[20] = {};
     if (!ds_ff_read(player + kDSFFPlayerHeadNodeOffset, primaryNodes, sizeof(primaryNodes))) {
         return;
@@ -1529,7 +1481,6 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         return &j;
     };
 
-    // Find LCA of the highest node and lowest node among primaryNodes + named bones
     int32_t highIdx = -1, lowIdx = -1;
     float highY = -1e9f, lowY = 1e9f;
     int32_t seedNodes[32] = {};
@@ -1595,7 +1546,7 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         const JointCache *ja = getJoint(idxA);
         const JointCache *jb = getJoint(idxB);
         if (!ja || !jb || !ja->valid || !jb->valid || !ja->projected || !jb->projected) return;
-        // Never draw a vertical bar from Pelvis/Spine down to the ground-level Root transform.
+
         auto isGroundOrigin = [&](const DSFFVec3 &p) -> bool {
             float gdx = p.x - rootPos.x;
             float gdz = p.z - rootPos.z;
@@ -1724,14 +1675,12 @@ static bool ds_ff_quat_is_unit(const DSFFVec4 &q) {
     return magSq > 0.90f && magSq < 1.10f;
 }
 
-// Unity left-handed Y-up Quaternion.LookRotation(forward, up={0,1,0})
 static bool ds_ff_look_rotation(const DSFFVec3 &dir, DSFFVec4 *outQuat) {
     if (!outQuat || !ds_ff_vec3_finite(dir)) return false;
     float len = sqrtf(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
     if (!isfinite(len) || len < 1e-4f) return false;
     float fx = dir.x / len, fy = dir.y / len, fz = dir.z / len;
 
-    // right = normalize(cross((0, 1, 0), forward)) = normalize((fz, 0, -fx))
     float rx = fz, ry = 0.0f, rz = -fx;
     float rLen = sqrtf(rx * rx + rz * rz);
     if (rLen < 1e-4f) {
@@ -1740,7 +1689,6 @@ static bool ds_ff_look_rotation(const DSFFVec3 &dir, DSFFVec4 *outQuat) {
         rx /= rLen; rz /= rLen;
     }
 
-    // orthoUp = cross(forward, right)
     float ux = fy * rz - fz * ry;
     float uy = fz * rx - fx * rz;
     float uz = fx * ry - fy * rx;
@@ -1802,7 +1750,7 @@ static bool ds_ff_is_local_firing(uint64_t localPlayer, uint64_t localPri) {
     uint64_t fireCmd = ds_ff_read_fire_cmd(localPlayer);
     if (ds_ff_valid(fireCmd)) {
         int32_t state = ds_ff_read_i32(fireCmd + kDSFFFireCmdStateOffset, 0);
-        if (state == 1) firing = true; // JDGEPLPBDMC.IHLJOKDAFNO.FIRING
+        if (state == 1) firing = true;
     }
     if (ds_ff_valid(localPri)) {
         int32_t fStatus = 0;
@@ -1825,7 +1773,7 @@ static bool ds_ff_is_local_firing(uint64_t localPlayer, uint64_t localPri) {
 }
 
 static float ds_ff_rand_signed_cm(float maxMeters) {
-    uint32_t r = arc4random_uniform(2001); // 0..2000 -> -1.0..+1.0
+    uint32_t r = arc4random_uniform(2001);
     return (((float)r / 1000.0f) - 1.0f) * maxMeters;
 }
 
@@ -1884,10 +1832,6 @@ static DSFFVec4 ds_ff_quat_slerp(const DSFFVec4 &a, const DSFFVec4 &bIn, float t
     };
 }
 
-// Humanized Smooth SLERP Aimbot (fire-lock):
-// - Smoothly interpolates toward target bone (Head/Body per Head Rate %) with
-//   angular speed cap (Aim Speed) and subtle per-burst jitter.
-// - Rejects > 45 deg jumps to avoid unnatural camera snaps.
 static bool ds_ff_apply_aimbot(uint64_t localPlayer,
                                const DSFFVec3 &camOrigin,
                                const DSFFVec3 &localOrigin,
@@ -1926,7 +1870,7 @@ static bool ds_ff_apply_aimbot(uint64_t localPlayer,
                               curQ.z * targetQuat.z + curQ.w * targetQuat.w);
             if (dot > 1.0f) dot = 1.0f;
             float angleRad = 2.0f * acosf(dot);
-            if (angleRad > 0.7854f) continue; // reject > 45 deg snap
+            if (angleRad > 0.7854f) continue;
             float t = baseAlpha;
             if (angleRad > 1e-4f) {
                 float cappedT = maxStepRad / angleRad;
@@ -1962,7 +1906,6 @@ static void ds_ff_tick(void) {
         return;
     }
 
-    // 1. GameFacade_TypeInfo -> static_fields -> CurrentMatchGame
     uint64_t gameFacadeClass = ds_ff_read_ptr(
         g_dsffUnityFrameworkBase + kDSFFGameFacadeTypeInfoRva);
     if (!ds_ff_valid(gameFacadeClass)) {
@@ -1983,7 +1926,6 @@ static void ds_ff_tick(void) {
         return;
     }
 
-    // 2. MatchGame -> m_Match & m_CameraControllerManager
     uint64_t match = ds_ff_read_ptr(matchGame + kDSFFMatchGameMatchOffset);
     uint64_t camMgr = ds_ff_read_ptr(matchGame + kDSFFMatchGameCameraMgrOffset);
     if (!ds_ff_valid(match) || !ds_ff_valid(camMgr)) {
@@ -2000,7 +1942,6 @@ static void ds_ff_tick(void) {
         g_dsffCameraMatrixVerifiedWithLocal = false;
     }
 
-    // 3. LocalPlayer, LocalTeam mates, LocalFactionId, LocalTrainingZone, and LocalPosition
     uint64_t localPlayer = ds_ff_read_ptr(match + kDSFFMatchLocalPlayerOffset);
     int32_t localFactionId = -1;
     int32_t localTrainingZone = -1;
@@ -2032,7 +1973,6 @@ static void ds_ff_tick(void) {
         }
     }
 
-    // 4. CameraControllerManager -> MainCamera -> nativeCamera -> ViewProjection
     uint64_t managedCamera = ds_ff_read_ptr(camMgr + kDSFFCameraMgrMainCameraOffset);
     if (!ds_ff_valid(managedCamera)) {
         managedCamera = ds_ff_read_ptr(camMgr + kDSFFCameraMgrFallbackCameraOffset);
@@ -2047,7 +1987,6 @@ static void ds_ff_tick(void) {
         return;
     }
 
-    // 5. Collect players (merge byte dict, ID dict, player lists + Training Ground dummies)
     uint64_t rawPlayers[kDSFFMaxPlayers] = {};
     int rawCount = 0;
     {
@@ -2073,8 +2012,6 @@ static void ds_ff_tick(void) {
         ds_ff_merge_unique_players(rawPlayers, &rawCount, tmp, n);
     }
 
-    // Collect Training Ground shooting-range dummies (Player_TrainingHumanTarget / _Stand)
-    // Match via exact TypeInfo pointer from DUMPFF/script.json (plus class-name fallback).
     uint64_t dummyPlayers[kDSFFMaxPlayers] = {};
     int dummyCount = 0;
     bool isOnlineTraining = ds_ff_object_is_typeinfo(matchGame, kDSFFTrainingOnlineTypeInfoRva) ||
@@ -2107,7 +2044,6 @@ static void ds_ff_tick(void) {
     }
     ds_ff_merge_unique_players(rawPlayers, &rawCount, dummyPlayers, dummyCount);
 
-    // Also collect NetworkAIPawn instances from Match.CNDCNGBEJBA (match + 0x168)
     uint64_t aiPawns[kDSFFMaxPlayers] = {};
     int aiPawnCount = ds_ff_collect_players_from_id_dict(
         ds_ff_read_ptr(match + kDSFFMatchAIPawnsDictOffset), aiPawns);
@@ -2146,24 +2082,19 @@ static void ds_ff_tick(void) {
             ds_ff_object_is_typeinfo(player, kDSFFTrainingDummyTypeInfoRva) ||
             ds_ff_object_is_typeinfo(player, kDSFFTrainingStandDummyTypeInfoRva);
 
-        // Skip recycled entities
         if (ds_ff_read_u8(player + kDSFFEntityRecycleOffset, 0) != 0) continue;
 
-        // Skip hidden / zone-changed ghost players (common in Training Ground)
         if (!isTrainingDummy && ds_ff_player_is_hidden_by_vis_mask(player)) continue;
 
-        // Skip teammates via MatchTeam membership (BR Squad/Duo, CS, Custom, etc.)
         if (!isTrainingDummy && teammateCount > 0 &&
             ds_ff_is_in_ptr_list(player, teammatePtrs, teammateCount)) {
             continue;
         }
 
-        // Bot filter
         bool isBot = isTrainingDummy ||
             (ds_ff_read_u8(player + kDSFFPlayerIsClientBotOffset, 0) != 0);
         if (isBot && !isTrainingDummy && !showBots) continue;
 
-        // Read HP / MaxHP / KnockDown / FactionId / TrainingZone / Hide from PRIDataPool
         uint64_t priPool = ds_ff_read_ptr(player + kDSFFEntityPRIDataPoolOffset);
         int32_t hp = 200;
         int32_t maxHp = 200;
@@ -2219,7 +2150,6 @@ static void ds_ff_tick(void) {
         }
         if (maxHp < hp) maxHp = hp > 0 ? hp : 200;
 
-        // World positions: root (feet), exact named bones (bone_Head, bone_Pelvis, etc.)
         uint64_t rootTransform = ds_ff_read_ptr(player + kDSFFEntityCachedTransformOffset);
         DSFFVec3 rootPos = {};
         bool hasRootPos = ds_ff_read_transform_pos(rootTransform, &rootPos);
@@ -2250,12 +2180,9 @@ static void ds_ff_tick(void) {
         }
         if (!hasRootPos) continue;
 
-        // Count ALL live enemies (360 degrees, including behind camera)
         totalLiveEnemies++;
         if (nextCount >= kDSFFMaxPlayers) continue;
 
-        // Keep box vertically aligned over rootPos (feet) with clamped head height
-        // so running/leaning animations never cause box size or X-position jitter.
         float topYWorld = rootPos.y + 1.85f;
         if (hasHeadPos) {
             float dy = exactHead.y - rootPos.y;
@@ -2265,13 +2192,11 @@ static void ds_ff_tick(void) {
         }
         DSFFVec3 boxTopPos = { rootPos.x, topYWorld, rootPos.z };
 
-        // Project top & feet to normalized screen coordinates
         float headU = 0.0f, headV = 0.0f;
         float footU = 0.0f, footV = 0.0f;
         if (!ds_ff_project_world_to_screen(vp, boxTopPos, &headU, &headV)) continue;
         if (!ds_ff_project_world_to_screen(vp, rootPos, &footU, &footV)) continue;
 
-        // Discard wildly off-screen projections
         if (headU < -0.25f || headU > 1.25f || headV < -0.25f || headV > 1.25f) continue;
 
         if (wantAimbot && !knocked) {
@@ -2281,10 +2206,10 @@ static void ds_ff_tick(void) {
             DSFFVec3 aimBody = {};
             if (ds_ff_valid(namedBones.nodePtr[DSFFBoneSpine1]) &&
                 ds_ff_read_transform_node_pos(namedBones.nodePtr[DSFFBoneSpine1], &aimBody)) {
-                // upper chest
+
             } else if (ds_ff_valid(namedBones.nodePtr[DSFFBoneSpine]) &&
                        ds_ff_read_transform_node_pos(namedBones.nodePtr[DSFFBoneSpine], &aimBody)) {
-                // mid chest
+
             } else if (hasHeadPos) {
                 aimBody = DSFFVec3{ exactHead.x, exactHead.y - 0.30f, exactHead.z };
             } else {
@@ -2349,7 +2274,6 @@ static void ds_ff_tick(void) {
         }
     }
 
-    // Project NetworkAIPawn entities (e.g. Training/PVE bots in Match.CNDCNGBEJBA)
     for (int i = 0; i < aiPawnCount; i++) {
         uint64_t pawn = aiPawns[i];
         if (!ds_ff_valid(pawn)) continue;
