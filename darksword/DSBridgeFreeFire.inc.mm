@@ -1235,10 +1235,10 @@ static int ds_ff_match_bone_slot(const char *name) {
     if (strcmp(s, "RightHand") == 0) return DSFFBoneRHand;
     if (strcmp(s, "LeftLegUpper") == 0) return DSFFBoneLThigh;
     if (strcmp(s, "LeftLeg") == 0) return DSFFBoneLCalf;
-    if (strcmp(s, "LeftAnkle") == 0 || strcmp(s, "LeftToe") == 0) return DSFFBoneLFoot;
+    if (strcmp(s, "LeftAnkle") == 0) return DSFFBoneLFoot;
     if (strcmp(s, "RightLegUpper") == 0) return DSFFBoneRThigh;
     if (strcmp(s, "RightLeg") == 0) return DSFFBoneRCalf;
-    if (strcmp(s, "RightAnkle") == 0 || strcmp(s, "RightToe") == 0) return DSFFBoneRFoot;
+    if (strcmp(s, "RightAnkle") == 0) return DSFFBoneRFoot;
     return -1;
 }
 
@@ -1365,6 +1365,36 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         }
     }
 
+    // Guard against ground-root Pelvis / bogus Spine stabbing straight down to the floor:
+    // if both thighs are valid and Pelvis is missing or sits abnormally low (ground root),
+    // synthesize Pelvis at the anatomical hip midpoint (LThigh + RThigh) * 0.5.
+    if (bValid[DSFFBoneLThigh] && bValid[DSFFBoneRThigh]) {
+        float minThighY = fminf(bPos[DSFFBoneLThigh].y, bPos[DSFFBoneRThigh].y);
+        if (!bValid[DSFFBonePelvis] || bPos[DSFFBonePelvis].y < minThighY - 0.12f) {
+            bPos[DSFFBonePelvis].x = (bPos[DSFFBoneLThigh].x + bPos[DSFFBoneRThigh].x) * 0.5f;
+            bPos[DSFFBonePelvis].y = (bPos[DSFFBoneLThigh].y + bPos[DSFFBoneRThigh].y) * 0.5f;
+            bPos[DSFFBonePelvis].z = (bPos[DSFFBoneLThigh].z + bPos[DSFFBoneRThigh].z) * 0.5f;
+            if (!bValid[DSFFBonePelvis]) namedValidCount++;
+            bValid[DSFFBonePelvis] = true;
+            bProj[DSFFBonePelvis] = ds_ff_project_world_to_screen(vp, bPos[DSFFBonePelvis],
+                                                                  &bU[DSFFBonePelvis],
+                                                                  &bV[DSFFBonePelvis]) &&
+                                    bU[DSFFBonePelvis] >= -0.35f && bU[DSFFBonePelvis] <= 1.35f &&
+                                    bV[DSFFBonePelvis] >= -0.35f && bV[DSFFBonePelvis] <= 1.35f;
+        }
+    }
+    if (bValid[DSFFBonePelvis]) {
+        float pelvisY = bPos[DSFFBonePelvis].y;
+        if (bValid[DSFFBoneSpine] && bPos[DSFFBoneSpine].y < pelvisY - 0.12f) {
+            bValid[DSFFBoneSpine] = false;
+            bProj[DSFFBoneSpine] = false;
+        }
+        if (bValid[DSFFBoneSpine1] && bPos[DSFFBoneSpine1].y < pelvisY - 0.12f) {
+            bValid[DSFFBoneSpine1] = false;
+            bProj[DSFFBoneSpine1] = false;
+        }
+    }
+
     // Set 3D-perspective-scaled head circle from exact bone_Head!
     if (bValid[DSFFBoneHead]) {
         const DSFFVec3 &hp = bPos[DSFFBoneHead];
@@ -1391,7 +1421,7 @@ static void ds_ff_read_player_skeleton(uint64_t player,
                 float dy = bPos[prev].y - bPos[cur].y;
                 float dz = bPos[prev].z - bPos[cur].z;
                 float dSq = dx * dx + dy * dy + dz * dz;
-                if (dSq > (0.01f * 0.01f) && dSq < (1.20f * 1.20f)) {
+                if (dSq > (0.01f * 0.01f) && dSq < (0.78f * 0.78f)) {
                     DSFFBoneSeg &seg = dst.boneSegs[dst.boneSegCount++];
                     seg.u1 = bU[prev]; seg.v1 = bV[prev];
                     seg.u2 = bU[cur];  seg.v2 = bV[cur];
@@ -1562,8 +1592,18 @@ static void ds_ff_read_player_skeleton(uint64_t player,
         const JointCache *ja = getJoint(idxA);
         const JointCache *jb = getJoint(idxB);
         if (!ja || !jb || !ja->valid || !jb->valid || !ja->projected || !jb->projected) return;
+        // Never draw a vertical bar from Pelvis/Spine down to the ground-level Root transform.
+        auto isGroundOrigin = [&](const DSFFVec3 &p) -> bool {
+            float gdx = p.x - rootPos.x;
+            float gdz = p.z - rootPos.z;
+            return fabsf(p.y - rootPos.y) < 0.12f && (gdx * gdx + gdz * gdz) < (0.18f * 0.18f);
+        };
+        if ((isGroundOrigin(ja->pos) && jb->pos.y > rootPos.y + 0.35f) ||
+            (isGroundOrigin(jb->pos) && ja->pos.y > rootPos.y + 0.35f)) {
+            return;
+        }
         float dx = ja->pos.x - jb->pos.x, dy = ja->pos.y - jb->pos.y, dz = ja->pos.z - jb->pos.z;
-        if (dx * dx + dy * dy + dz * dz > (0.90f * 0.90f)) return;
+        if (dx * dx + dy * dy + dz * dz > (0.75f * 0.75f)) return;
         usedEdges[usedEdgeCount++] = { lo, hi };
         DSFFBoneSeg &seg = dst.boneSegs[dst.boneSegCount++];
         seg.u1 = ja->u; seg.v1 = ja->v;
