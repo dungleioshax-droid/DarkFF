@@ -67,6 +67,13 @@ static const uint64_t kDSFFPlayerIdTeamIdSubOffset = 0x04ULL;
 static const uint64_t kDSFFPlayerNickNameOffset = 0x508ULL;
 static const uint64_t kDSFFPlayerOriginalNickNameOffset = 0x510ULL;
 static const uint64_t kDSFFPlayerIsClientBotOffset = 0x518ULL;
+static const uint64_t kDSFFPlayerUserControlHandlerOffset = 0x548ULL;
+static const uint64_t kDSFFUserControlAxisDataArrayOffset = 0x70ULL;
+static const uint64_t kDSFFAxisDataTypeOffset = 0xA0ULL;
+static const uint64_t kDSFFAxisDataHVirtualAxisOffset = 0xB8ULL;
+static const uint64_t kDSFFAxisDataVVirtualAxisOffset = 0xC0ULL;
+static const uint64_t kDSFFVirtualAxisValueOffset = 0x18ULL;
+static const int32_t kDSFFAxisDataTypeRight = 1;
 static const uint64_t kDSFFPlayerAimRotPrimaryOffset = 0x5C8ULL;
 static const uint64_t kDSFFPlayerActiveWeaponOffset = 0x678ULL;
 static const uint64_t kDSFFPlayerAimRotBackingOffset = 0x68CULL;
@@ -153,6 +160,18 @@ static uint64_t g_dsffLastAimTargetPtr = 0;
 static bool g_dsffBurstAimHead = false;
 static DSFFVec3 g_dsffBurstJitter = {};
 static CFAbsoluteTime g_dsffNextBoneRollAt = 0.0;
+static CFAbsoluteTime g_dsffLastAimStepAt = 0.0;
+
+static void ds_ff_reset_aim_state(void) {
+    g_dsffLastFireBtnDownTime = -1.0f;
+    g_dsffFirePulseUntil = 0.0;
+    g_dsffWasFiring = false;
+    g_dsffLastAimTargetPtr = 0;
+    g_dsffBurstAimHead = false;
+    g_dsffBurstJitter = {};
+    g_dsffNextBoneRollAt = 0.0;
+    g_dsffLastAimStepAt = 0.0;
+}
 
 static os_unfair_lock g_dsffStatusLock = OS_UNFAIR_LOCK_INIT;
 static char g_dsffStatusBuf[128] = "Waiting for Free Fire...";
@@ -366,12 +385,7 @@ static void ds_ff_detach(bool targetAlive) {
     g_dsffCameraMatrixDetected = false;
     g_dsffCameraMatrixVerifiedWithLocal = false;
     g_dsffLastMatchPtr = 0;
-    g_dsffLastFireBtnDownTime = -1.0f;
-    g_dsffFirePulseUntil = 0.0;
-    g_dsffWasFiring = false;
-    g_dsffLastAimTargetPtr = 0;
-    g_dsffBurstAimHead = false;
-    g_dsffBurstJitter = {};
+    ds_ff_reset_aim_state();
     ds_ff_set_status("Waiting for Free Fire...");
 }
 
@@ -1788,9 +1802,9 @@ static bool ds_ff_resolve_burst_bone(uint64_t targetPtr, bool isFiring) {
         else if (rate >= 100) g_dsffBurstAimHead = true;
         else g_dsffBurstAimHead = ((int)arc4random_uniform(100) < rate);
         g_dsffBurstJitter = {
-            ds_ff_rand_signed_cm(0.025f),
-            ds_ff_rand_signed_cm(0.020f),
-            ds_ff_rand_signed_cm(0.025f),
+            ds_ff_rand_signed_cm(0.045f),
+            ds_ff_rand_signed_cm(0.035f),
+            ds_ff_rand_signed_cm(0.045f),
         };
         g_dsffNextBoneRollAt = now + 0.35;
     }
@@ -1832,59 +1846,176 @@ static DSFFVec4 ds_ff_quat_slerp(const DSFFVec4 &a, const DSFFVec4 &bIn, float t
     };
 }
 
-static bool ds_ff_apply_aimbot(uint64_t localPlayer,
-                               const DSFFVec3 &camOrigin,
-                               const DSFFVec3 &localOrigin,
-                               const DSFFVec3 &targetPos,
-                               bool isFiring) {
-    if (!isFiring || !ds_ff_valid(localPlayer) || !ds_ff_vec3_finite(targetPos)) return false;
-    DSFFVec3 aimOrigin = ds_ff_vec3_finite(camOrigin) ? camOrigin : localOrigin;
+static bool ds_ff_is_local_player_alive(uint64_t localPlayer, uint64_t localPri) {
+    if (!ds_ff_valid(localPlayer)) return false;
+    if (ds_ff_read_u8(localPlayer + kDSFFEntityRecycleOffset, 0) != 0) return false;
+    if (ds_ff_read_u8(localPlayer + kDSFFPlayerIsKnockedDownBleedOffset, 0) != 0 ||
+        ds_ff_read_u8(localPlayer + kDSFFPlayerIsKnockDownBleedingGSOffset, 0) != 0 ||
+        ds_ff_read_u8(localPlayer + kDSFFPlayerIsFrozenKnockDownOffset, 0) != 0) {
+        return false;
+    }
+    if (ds_ff_valid(localPri)) {
+        int32_t curHp = 0;
+        if (ds_ff_read_pri_i32(localPri, kDSFFPriCurHpIndex, &curHp) && curHp <= 0) {
+            return false;
+        }
+        int32_t knockVal = 0;
+        if (ds_ff_read_pri_i32(localPri, kDSFFPriIsKnockDownIndex, &knockVal) && knockVal != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void ds_ff_consider_aim_target(const float vp[16],
+                                      float viewW,
+                                      float viewH,
+                                      float silentFovPt,
+                                      uint64_t stickyTargetPtr,
+                                      uint64_t entity,
+                                      const DSFFVec3 &aimHead,
+                                      const DSFFVec3 &aimBody,
+                                      bool *stickyLocked,
+                                      float *bestDistPt,
+                                      uint64_t *bestEntity,
+                                      DSFFVec3 *bestHead,
+                                      DSFFVec3 *bestBody) {
+    if (!ds_ff_vec3_finite(aimHead) || !ds_ff_vec3_finite(aimBody)) return;
+    if (*stickyLocked && entity != stickyTargetPtr) return;
+
+    bool hasProjected = false;
+    float minDistPt = 0.0f;
+    float u = 0.0f, v = 0.0f;
+    if (ds_ff_project_world_to_screen(vp, aimHead, &u, &v)) {
+        float sx = (u - 0.5f) * viewW;
+        float sy = (v - 0.5f) * viewH;
+        minDistPt = sqrtf(sx * sx + sy * sy);
+        hasProjected = true;
+    }
+    if (ds_ff_project_world_to_screen(vp, aimBody, &u, &v)) {
+        float sx = (u - 0.5f) * viewW;
+        float sy = (v - 0.5f) * viewH;
+        float bodyDistPt = sqrtf(sx * sx + sy * sy);
+        if (!hasProjected || bodyDistPt < minDistPt) {
+            minDistPt = bodyDistPt;
+            hasProjected = true;
+        }
+    }
+    if (!hasProjected || !isfinite(minDistPt)) return;
+
+    bool isSticky = (stickyTargetPtr != 0 && entity == stickyTargetPtr);
+    float limitPt = isSticky ? (silentFovPt * 1.15f) : *bestDistPt;
+    if (minDistPt <= limitPt) {
+        if (isSticky) *stickyLocked = true;
+        *bestDistPt = minDistPt;
+        *bestEntity = entity;
+        *bestHead = aimHead;
+        *bestBody = aimBody;
+    }
+}
+
+static bool ds_ff_find_right_virtual_axes(uint64_t localPlayer,
+                                          uint64_t *outHAxis,
+                                          uint64_t *outVAxis) {
+    if (!outHAxis || !outVAxis || !ds_ff_valid(localPlayer)) return false;
+    uint64_t uch = ds_ff_read_ptr(localPlayer + kDSFFPlayerUserControlHandlerOffset);
+    if (!ds_ff_valid(uch)) return false;
+
+    uint64_t axisArr = ds_ff_read_ptr(uch + kDSFFUserControlAxisDataArrayOffset);
+    if (!ds_ff_valid(axisArr)) return false;
+
+    uint32_t arrLen = 0;
+    if (!ds_ff_read(axisArr + kDSFFArrayLengthOffset, &arrLen, sizeof(arrLen)) ||
+        arrLen == 0 || arrLen > 32) {
+        return false;
+    }
+
+    for (uint32_t i = 0; i < arrLen; i++) {
+        uint64_t axisData = ds_ff_read_ptr(axisArr + kDSFFArrayDataOffset + (uint64_t)i * 8ULL);
+        if (!ds_ff_valid(axisData)) continue;
+        int32_t axisType = -1;
+        if (!ds_ff_read(axisData + kDSFFAxisDataTypeOffset, &axisType, sizeof(axisType))) continue;
+        if (axisType != kDSFFAxisDataTypeRight) continue;
+
+        uint64_t hAxis = ds_ff_read_ptr(axisData + kDSFFAxisDataHVirtualAxisOffset);
+        uint64_t vAxis = ds_ff_read_ptr(axisData + kDSFFAxisDataVVirtualAxisOffset);
+        if (ds_ff_valid(hAxis) && ds_ff_valid(vAxis)) {
+            *outHAxis = hAxis;
+            *outVAxis = vAxis;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
+                                    const float vp[16],
+                                    float viewW,
+                                    float viewH,
+                                    const DSFFVec3 &targetPos,
+                                    bool isFiring) {
+    if (!isFiring || !ds_ff_valid(localPlayer) || !ds_ff_vec3_finite(targetPos) ||
+        viewW < 100.0f || viewH < 100.0f) {
+        g_dsffLastAimStepAt = 0.0;
+        return false;
+    }
+
     DSFFVec3 jittered = {
         targetPos.x + g_dsffBurstJitter.x,
         targetPos.y + g_dsffBurstJitter.y,
         targetPos.z + g_dsffBurstJitter.z,
     };
-    DSFFVec3 dir = {
-        jittered.x - aimOrigin.x,
-        jittered.y - aimOrigin.y,
-        jittered.z - aimOrigin.z
-    };
-    DSFFVec4 targetQuat = {};
-    if (!ds_ff_look_rotation(dir, &targetQuat)) return false;
+    float targetU = 0.0f, targetV = 0.0f;
+    if (!ds_ff_project_world_to_screen(vp, jittered, &targetU, &targetV)) {
+        g_dsffLastAimStepAt = 0.0;
+        return false;
+    }
+
+    float errX = (targetU - 0.5f) * viewW;
+    float errY = (0.5f - targetV) * viewH;
+    float errDist = sqrtf(errX * errX + errY * errY);
+    if (!isfinite(errDist) || errDist <= 4.0f) {
+        g_dsffLastAimStepAt = CFAbsoluteTimeGetCurrent();
+        return false;
+    }
+
+    uint64_t hAxis = 0, vAxis = 0;
+    if (!ds_ff_find_right_virtual_axes(localPlayer, &hAxis, &vAxis)) {
+        return false;
+    }
+
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    float dt = (g_dsffLastAimStepAt > 0.0) ? (float)(now - g_dsffLastAimStepAt) : (1.0f / 60.0f);
+    if (!isfinite(dt) || dt < (1.0f / 120.0f)) dt = 1.0f / 120.0f;
+    if (dt > 0.05f) dt = 0.05f;
+    g_dsffLastAimStepAt = now;
+    float dtScale = dt * 60.0f;
 
     float speed = ds_ff_aim_speed();
-    float maxStepRad = (2.5f + 9.5f * speed) * ((float)M_PI / 180.0f);
-    float baseAlpha = fminf(fmaxf(speed * 0.38f, 0.05f), 0.55f);
-
-    bool wrote = false;
-    const uint64_t quatOffsets[3] = {
-        kDSFFPlayerAimRotPrimaryOffset,
-        kDSFFPlayerAimRotBackingOffset,
-        kDSFFPlayerCurrentAimRotOffset,
-    };
-    for (int i = 0; i < 3; i++) {
-        DSFFVec4 curQ = {};
-        if (ds_ff_read(localPlayer + quatOffsets[i], &curQ, sizeof(curQ)) &&
-            ds_ff_quat_is_unit(curQ)) {
-            float dot = fabsf(curQ.x * targetQuat.x + curQ.y * targetQuat.y +
-                              curQ.z * targetQuat.z + curQ.w * targetQuat.w);
-            if (dot > 1.0f) dot = 1.0f;
-            float angleRad = 2.0f * acosf(dot);
-            if (angleRad > 0.7854f) continue;
-            float t = baseAlpha;
-            if (angleRad > 1e-4f) {
-                float cappedT = maxStepRad / angleRad;
-                if (cappedT < t) t = cappedT;
-            }
-            if (t > 1.0f) t = 1.0f;
-            DSFFVec4 stepQ = ds_ff_quat_slerp(curQ, targetQuat, t);
-            if (ds_ff_quat_is_unit(stepQ) &&
-                ds_ff_write(localPlayer + quatOffsets[i], &stepQ, sizeof(stepQ))) {
-                wrote = true;
-            }
-        }
+    float gain = fminf(fmaxf((0.04f + 0.14f * speed) * dtScale, 0.02f), 0.25f);
+    float stepX = errX * gain;
+    float stepY = errY * gain;
+    float maxStep = (4.0f + 12.0f * speed) * dtScale;
+    float stepLen = sqrtf(stepX * stepX + stepY * stepY);
+    if (stepLen > maxStep && stepLen > 1e-4f) {
+        float s = maxStep / stepLen;
+        stepX *= s;
+        stepY *= s;
     }
-    return wrote;
+
+    float curH = 0.0f, curV = 0.0f;
+    if (!ds_ff_read(hAxis + kDSFFVirtualAxisValueOffset, &curH, sizeof(curH)) || !isfinite(curH)) {
+        curH = 0.0f;
+    }
+    if (!ds_ff_read(vAxis + kDSFFVirtualAxisValueOffset, &curV, sizeof(curV)) || !isfinite(curV)) {
+        curV = 0.0f;
+    }
+
+    float nextH = fminf(fmaxf(curH + stepX, -25.0f), 25.0f);
+    float nextV = fminf(fmaxf(curV + stepY, -25.0f), 25.0f);
+    bool wroteH = ds_ff_write(hAxis + kDSFFVirtualAxisValueOffset, &nextH, sizeof(nextH));
+    bool wroteV = ds_ff_write(vAxis + kDSFFVirtualAxisValueOffset, &nextV, sizeof(nextV));
+    return wroteH || wroteV;
 }
 
 #pragma mark - Free Fire Main Tick
@@ -1940,6 +2071,7 @@ static void ds_ff_tick(void) {
         g_dsffMatchEpoch++;
         g_dsffCameraMatrixDetected = false;
         g_dsffCameraMatrixVerifiedWithLocal = false;
+        ds_ff_reset_aim_state();
     }
 
     uint64_t localPlayer = ds_ff_read_ptr(match + kDSFFMatchLocalPlayerOffset);
@@ -2058,6 +2190,13 @@ static void ds_ff_tick(void) {
     DSFFVec3 bestSilentHead = {};
     DSFFVec3 bestSilentBody = {};
     float bestSilentDistPt = silentFovPt;
+    bool stickyLocked = false;
+    uint64_t localPriForAim = ds_ff_valid(localPlayer)
+        ? ds_ff_read_ptr(localPlayer + kDSFFEntityPRIDataPoolOffset)
+        : 0;
+    bool localAliveForAim = wantAimbot && ds_ff_is_local_player_alive(localPlayer, localPriForAim);
+    bool localFiring = localAliveForAim && ds_ff_is_local_firing(localPlayer, localPriForAim);
+    uint64_t stickyTargetPtr = localFiring ? g_dsffLastAimTargetPtr : 0;
     DSFFVec3 localOrigin = hasLocalPos
         ? DSFFVec3{ localPos.x, localPos.y + 1.55f, localPos.z }
         : DSFFVec3{ 0.0f, 0.0f, 0.0f };
@@ -2215,18 +2354,10 @@ static void ds_ff_tick(void) {
             } else {
                 aimBody = DSFFVec3{ rootPos.x, rootPos.y + 1.22f, rootPos.z };
             }
-            float aimU = 0.0f, aimV = 0.0f;
-            if (ds_ff_project_world_to_screen(vp, aimHead, &aimU, &aimV)) {
-                float sx = (aimU - 0.5f) * viewW;
-                float sy = (aimV - 0.5f) * viewH;
-                float fovDistPt = sqrtf(sx * sx + sy * sy);
-                if (fovDistPt <= bestSilentDistPt) {
-                    bestSilentDistPt = fovDistPt;
-                    bestSilentEntity = player;
-                    bestSilentHead = aimHead;
-                    bestSilentBody = aimBody;
-                }
-            }
+            ds_ff_consider_aim_target(vp, viewW, viewH, silentFovPt, stickyTargetPtr,
+                                      player, aimHead, aimBody,
+                                      &stickyLocked, &bestSilentDistPt,
+                                      &bestSilentEntity, &bestSilentHead, &bestSilentBody);
         }
 
         float dist = 0.0f;
@@ -2316,18 +2447,10 @@ static void ds_ff_tick(void) {
             DSFFVec3 aimBody = hasHeadPos
                 ? DSFFVec3{ exactHead.x, exactHead.y - 0.30f, exactHead.z }
                 : DSFFVec3{ rootPos.x, rootPos.y + 1.22f, rootPos.z };
-            float aimU = 0.0f, aimV = 0.0f;
-            if (ds_ff_project_world_to_screen(vp, aimHead, &aimU, &aimV)) {
-                float sx = (aimU - 0.5f) * viewW;
-                float sy = (aimV - 0.5f) * viewH;
-                float fovDistPt = sqrtf(sx * sx + sy * sy);
-                if (fovDistPt <= bestSilentDistPt) {
-                    bestSilentDistPt = fovDistPt;
-                    bestSilentEntity = pawn;
-                    bestSilentHead = aimHead;
-                    bestSilentBody = aimBody;
-                }
-            }
+            ds_ff_consider_aim_target(vp, viewW, viewH, silentFovPt, stickyTargetPtr,
+                                      pawn, aimHead, aimBody,
+                                      &stickyLocked, &bestSilentDistPt,
+                                      &bestSilentEntity, &bestSilentHead, &bestSilentBody);
         }
 
         float dist = 0.0f;
@@ -2365,22 +2488,15 @@ static void ds_ff_tick(void) {
     bool aimbotFired = false;
     bool burstUseHead = false;
     bool hasTargetInFov = ds_ff_valid(bestSilentEntity);
-    if (wantAimbot && ds_ff_valid(localPlayer) && hasTargetInFov) {
-        DSFFVec3 camOrigin = localOrigin;
-        uint64_t mainCamTf = ds_ff_read_ptr(localPlayer + kDSFFPlayerMainCamTransformOffset);
-        DSFFVec3 camPos = {};
-        if (ds_ff_read_transform_pos(mainCamTf, &camPos) && ds_ff_vec3_finite(camPos)) {
-            camOrigin = camPos;
-        }
-        uint64_t localPriForFire = ds_ff_read_ptr(localPlayer + kDSFFEntityPRIDataPoolOffset);
-        bool localFiring = ds_ff_is_local_firing(localPlayer, localPriForFire);
+    if (wantAimbot && localAliveForAim && hasTargetInFov) {
         burstUseHead = ds_ff_resolve_burst_bone(bestSilentEntity, localFiring);
         const DSFFVec3 &chosenTarget = burstUseHead ? bestSilentHead : bestSilentBody;
-        aimbotFired = ds_ff_apply_aimbot(
-            localPlayer, camOrigin, localOrigin, chosenTarget, localFiring);
+        aimbotFired = ds_ff_apply_axis_aimbot(
+            localPlayer, vp, viewW, viewH, chosenTarget, localFiring);
     } else {
         g_dsffWasFiring = false;
         g_dsffLastAimTargetPtr = 0;
+        g_dsffLastAimStepAt = 0.0;
     }
 
     int maxSkelSegs = 0;
