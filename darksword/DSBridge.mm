@@ -890,7 +890,6 @@ typedef struct {
     bool knocked;
     bool isBot;
     bool visible;
-    bool losVisible;
     bool hasSkelHead;
     float skelHeadU;
     float skelHeadV;

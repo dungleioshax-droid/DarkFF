@@ -712,8 +712,6 @@ static void ds_ff_esp_set_name_dist(bool v);
 static void ds_ff_esp_set_show_bots(bool v);
 static void ds_ff_esp_set_skeleton(bool v);
 static void ds_ff_esp_set_weapon(bool v);
-static void ds_ff_esp_set_vischeck(bool v);
-static bool ds_ff_esp_vischeck_enabled(void);
 static void ds_ff_aimbot_set_enabled(bool v);
 static void ds_ff_head_rate_set(int percent);
 static void ds_ff_silent_show_fov_set_enabled(bool v);
@@ -730,7 +728,6 @@ static NSString * const kDSFFEspNameDistKey = @"ff_esp_name_dist";
 static NSString * const kDSFFEspShowBotsKey = @"ff_esp_show_bots";
 static NSString * const kDSFFEspSkeletonKey = @"ff_esp_skeleton";
 static NSString * const kDSFFEspWeaponKey = @"ff_esp_weapon";
-static NSString * const kDSFFEspVisCheckKey = @"ff_esp_vischeck";
 static NSString * const kDSFFAimbotKey = @"ff_aimbot";
 static NSString * const kDSFFHeadRateKey = @"ff_head_rate";
 static NSString * const kDSFFAimSpeedKey = @"ff_aim_speed";
@@ -1138,7 +1135,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     DSGlassSwitch *_nameDistSwitch;
     DSGlassSwitch *_weaponSwitch;
     DSGlassSwitch *_botsSwitch;
-    DSGlassSwitch *_visCheckSwitch;
 
     // ---- Page 1: Aimbot ----
     DSCrystalCardView *_aimLeftCard;
@@ -1392,10 +1388,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _weaponSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_espRightCard];
     UILabel *lBots = [self dsMakeRowLabel:@"Show Bots" inView:_espRightCard];
     _botsSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_espRightCard];
-    UILabel *lVis = [self dsMakeRowLabel:@"Vis Check" inView:_espRightCard];
-    _visCheckSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_espRightCard];
-    _espRightLabels = @[lHp, lName, lWeap, lBots, lVis];
-    _espRightSwitches = @[_healthSwitch, _nameDistSwitch, _weaponSwitch, _botsSwitch, _visCheckSwitch];
+    _espRightLabels = @[lHp, lName, lWeap, lBots];
+    _espRightSwitches = @[_healthSwitch, _nameDistSwitch, _weaponSwitch, _botsSwitch];
     NSMutableArray<UIView *> *rDivs = [NSMutableArray array];
     for (NSUInteger i = 0; i + 1 < _espRightLabels.count; i++) {
         [rDivs addObject:[self dsMakeDividerInView:_espRightCard]];
@@ -1605,7 +1599,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _botsSwitch.on = loadBoolDefault(kDSFFEspShowBotsKey, YES);
     _skeletonSwitch.on = loadBoolDefault(kDSFFEspSkeletonKey, YES);
     _weaponSwitch.on = loadBoolDefault(kDSFFEspWeaponKey, YES);
-    _visCheckSwitch.on = loadBoolDefault(kDSFFEspVisCheckKey, NO);
     _aimbotSwitch.on = loadBoolDefault(kDSFFAimbotKey, NO);
     _showFovSwitch.on = loadBoolDefault(kDSFFSilentShowFovKey, YES);
     _streamerSwitch.on = loadBoolDefault(kDSFFStreamerModeKey, NO);
@@ -1724,7 +1717,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         ];
         NSArray<DSGlassSwitch *> *switches = @[
             self->_espSwitch, self->_boxSwitch, self->_lineSwitch, self->_skeletonSwitch,
-            self->_healthSwitch, self->_nameDistSwitch, self->_weaponSwitch, self->_botsSwitch, self->_visCheckSwitch,
+            self->_healthSwitch, self->_nameDistSwitch, self->_weaponSwitch, self->_botsSwitch,
             self->_aimbotSwitch, self->_showFovSwitch
         ];
         for (DSGlassSwitch *sw in switches) {
@@ -1869,7 +1862,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_ff_esp_set_show_bots(_botsSwitch.on);
     ds_ff_esp_set_skeleton(_skeletonSwitch.on);
     ds_ff_esp_set_weapon(_weaponSwitch.on);
-    ds_ff_esp_set_vischeck(_visCheckSwitch.on);
     int headRateInt = (int)lroundf(_headRateSlider.value);
     ds_ff_aimbot_set_enabled(_aimbotSwitch.on);
     ds_ff_head_rate_set(headRateInt);
@@ -1892,7 +1884,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [defaults setBool:_botsSwitch.on forKey:kDSFFEspShowBotsKey];
     [defaults setBool:_skeletonSwitch.on forKey:kDSFFEspSkeletonKey];
     [defaults setBool:_weaponSwitch.on forKey:kDSFFEspWeaponKey];
-    [defaults setBool:_visCheckSwitch.on forKey:kDSFFEspVisCheckKey];
     [defaults setBool:_aimbotSwitch.on forKey:kDSFFAimbotKey];
     [defaults setBool:_showFovSwitch.on forKey:kDSFFSilentShowFovKey];
     [defaults setBool:_streamerSwitch.on forKey:kDSFFStreamerModeKey];
@@ -2194,7 +2185,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [_botsSwitch setOn:YES animated:YES];
     [_skeletonSwitch setOn:YES animated:YES];
     [_weaponSwitch setOn:YES animated:YES];
-    [_visCheckSwitch setOn:NO animated:YES];
     [_aimbotSwitch setOn:NO animated:YES];
     [_showFovSwitch setOn:YES animated:YES];
     [_streamerSwitch setOn:NO animated:YES];
@@ -2455,8 +2445,6 @@ static CADisplayLink *g_hostedDisplayLink = nil;
 static CAShapeLayer *g_ffBoxNormalLayer = nil;
 static CAShapeLayer *g_ffBoxKnockedLayer = nil;
 static CAShapeLayer *g_ffBoxBotLayer = nil;
-static CAShapeLayer *g_ffBoxVisibleLayer = nil;
-static CAShapeLayer *g_ffSkeletonVisibleLayer = nil;
 static CAShapeLayer *g_ffSkeletonLayer = nil;
 static CAShapeLayer *g_ffSkeletonKnockedLayer = nil;
 static CAShapeLayer *g_ffLineLayer = nil;
@@ -2536,8 +2524,6 @@ static void ds_hosted_ff_hide_all(void) {
     if (g_ffBoxNormalLayer) g_ffBoxNormalLayer.path = NULL;
     if (g_ffBoxKnockedLayer) g_ffBoxKnockedLayer.path = NULL;
     if (g_ffBoxBotLayer) g_ffBoxBotLayer.path = NULL;
-    if (g_ffBoxVisibleLayer) g_ffBoxVisibleLayer.path = NULL;
-    if (g_ffSkeletonVisibleLayer) g_ffSkeletonVisibleLayer.path = NULL;
     if (g_ffSkeletonLayer) g_ffSkeletonLayer.path = NULL;
     if (g_ffSkeletonKnockedLayer) g_ffSkeletonKnockedLayer.path = NULL;
     if (g_ffLineLayer) g_ffLineLayer.path = NULL;
@@ -2594,8 +2580,6 @@ static void ds_hosted_apply_ff(void) {
         if (g_ffBoxNormalLayer) g_ffBoxNormalLayer.path = NULL;
         if (g_ffBoxKnockedLayer) g_ffBoxKnockedLayer.path = NULL;
         if (g_ffBoxBotLayer) g_ffBoxBotLayer.path = NULL;
-    if (g_ffBoxVisibleLayer) g_ffBoxVisibleLayer.path = NULL;
-    if (g_ffSkeletonVisibleLayer) g_ffSkeletonVisibleLayer.path = NULL;
         if (g_ffSkeletonLayer) g_ffSkeletonLayer.path = NULL;
         if (g_ffSkeletonKnockedLayer) g_ffSkeletonKnockedLayer.path = NULL;
         if (g_ffLineLayer) g_ffLineLayer.path = NULL;
@@ -2619,8 +2603,6 @@ static void ds_hosted_apply_ff(void) {
         if (g_ffBoxNormalLayer) g_ffBoxNormalLayer.path = NULL;
         if (g_ffBoxKnockedLayer) g_ffBoxKnockedLayer.path = NULL;
         if (g_ffBoxBotLayer) g_ffBoxBotLayer.path = NULL;
-    if (g_ffBoxVisibleLayer) g_ffBoxVisibleLayer.path = NULL;
-    if (g_ffSkeletonVisibleLayer) g_ffSkeletonVisibleLayer.path = NULL;
         if (g_ffSkeletonLayer) g_ffSkeletonLayer.path = NULL;
         if (g_ffSkeletonKnockedLayer) g_ffSkeletonKnockedLayer.path = NULL;
         if (g_ffLineLayer) g_ffLineLayer.path = NULL;
@@ -2644,13 +2626,10 @@ static void ds_hosted_apply_ff(void) {
     bool drawLine = ds_ff_esp_line_enabled();
     bool drawHealth = ds_ff_esp_health_enabled();
     bool drawNameDist = ds_ff_esp_name_dist_enabled();
-    bool visCheck = ds_ff_esp_vischeck_enabled();
 
     CGMutablePathRef boxNormalPath = drawBox ? CGPathCreateMutable() : NULL;
     CGMutablePathRef boxKnockedPath = drawBox ? CGPathCreateMutable() : NULL;
     CGMutablePathRef boxBotPath = drawBox ? CGPathCreateMutable() : NULL;
-    CGMutablePathRef boxVisiblePath = (drawBox && visCheck) ? CGPathCreateMutable() : NULL;
-    CGMutablePathRef skelVisiblePath = (drawSkeleton && visCheck) ? CGPathCreateMutable() : NULL;
     CGMutablePathRef skelNormalPath = drawSkeleton ? CGPathCreateMutable() : NULL;
     CGMutablePathRef skelKnockedPath = drawSkeleton ? CGPathCreateMutable() : NULL;
     CGMutablePathRef linePath = drawLine ? CGPathCreateMutable() : NULL;
@@ -2738,17 +2717,13 @@ static void ds_hosted_apply_ff(void) {
         visibleCount++;
 
         if (drawBox) {
-            bool losOn = visCheck && p.losVisible && !p.knocked;
-            CGMutablePathRef targetPath = losOn ? boxVisiblePath
-                                        : (p.knocked ? boxKnockedPath
-                                        : (p.isBot ? boxBotPath : boxNormalPath));
+            CGMutablePathRef targetPath = p.knocked ? boxKnockedPath
+                                        : (p.isBot ? boxBotPath : boxNormalPath);
             addCornerBox(targetPath, boxRect);
         }
 
         if (drawSkeleton && (p.boneSegCount > 0 || p.hasSkelHead)) {
-            bool skelLos = visCheck && p.losVisible && !p.knocked;
-            CGMutablePathRef skelPath = skelLos ? skelVisiblePath
-                                      : (p.knocked ? skelKnockedPath : skelNormalPath);
+            CGMutablePathRef skelPath = p.knocked ? skelKnockedPath : skelNormalPath;
             if (skelPath) {
                 int segs = MIN(p.boneSegCount, kDSFFMaxBoneSegments);
                 for (int s = 0; s < segs; s++) {
@@ -2866,8 +2841,6 @@ static void ds_hosted_apply_ff(void) {
     if (g_ffBoxNormalLayer) g_ffBoxNormalLayer.path = boxNormalPath;
     if (g_ffBoxKnockedLayer) g_ffBoxKnockedLayer.path = boxKnockedPath;
     if (g_ffBoxBotLayer) g_ffBoxBotLayer.path = boxBotPath;
-    if (g_ffBoxVisibleLayer) g_ffBoxVisibleLayer.path = boxVisiblePath;
-    if (g_ffSkeletonVisibleLayer) g_ffSkeletonVisibleLayer.path = skelVisiblePath;
     if (g_ffSkeletonLayer) g_ffSkeletonLayer.path = skelNormalPath;
     if (g_ffSkeletonKnockedLayer) g_ffSkeletonKnockedLayer.path = skelKnockedPath;
     if (g_ffLineLayer) g_ffLineLayer.path = linePath;
@@ -2878,8 +2851,6 @@ static void ds_hosted_apply_ff(void) {
 
     if (boxNormalPath) CGPathRelease(boxNormalPath);
     if (boxKnockedPath) CGPathRelease(boxKnockedPath);
-    if (boxVisiblePath) CGPathRelease(boxVisiblePath);
-    if (skelVisiblePath) CGPathRelease(skelVisiblePath);
     if (boxBotPath) CGPathRelease(boxBotPath);
     if (skelNormalPath) CGPathRelease(skelNormalPath);
     if (skelKnockedPath) CGPathRelease(skelKnockedPath);
@@ -3087,14 +3058,6 @@ static unsigned ds_hosted_overlay_setup_on_main(void) {
         UIColor.orangeColor.CGColor, NULL, 1.5, scale, noAnim);
     g_ffBoxBotLayer = ds_ff_make_shape_layer(
         UIColor.cyanColor.CGColor, NULL, 1.3, scale, noAnim);
-    g_ffBoxVisibleLayer = ds_ff_make_shape_layer(
-        [UIColor colorWithRed:0.20 green:1.0 blue:0.35 alpha:1.0].CGColor,
-        NULL, 1.5, scale, noAnim);
-    g_ffSkeletonVisibleLayer = ds_ff_make_shape_layer(
-        [UIColor colorWithRed:0.20 green:1.0 blue:0.35 alpha:1.0].CGColor,
-        NULL, 1.3, scale, noAnim);
-    g_ffSkeletonVisibleLayer.lineCap = kCALineCapRound;
-    g_ffSkeletonVisibleLayer.lineJoin = kCALineJoinRound;
 
     g_ffSkeletonLayer = ds_ff_make_shape_layer(
         [UIColor colorWithWhite:1.0 alpha:0.95].CGColor,
@@ -3320,8 +3283,6 @@ static void ds_hosted_overlay_stop(void) {
         g_ffBoxNormalLayer = nil;
         g_ffBoxKnockedLayer = nil;
         g_ffBoxBotLayer = nil;
-        g_ffBoxVisibleLayer = nil;
-        g_ffSkeletonVisibleLayer = nil;
         g_ffSkeletonLayer = nil;
         g_ffSkeletonKnockedLayer = nil;
         g_ffLineLayer = nil;

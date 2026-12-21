@@ -191,7 +191,6 @@ static std::atomic<bool> g_dsffEspNameDist(true);
 static std::atomic<bool> g_dsffEspShowBots(true);
 static std::atomic<bool> g_dsffEspSkeleton(true);
 static std::atomic<bool> g_dsffEspWeapon(true);
-static std::atomic<bool> g_dsffEspVisCheck(false);
 static std::atomic<bool> g_dsffAimbot(false);
 static std::atomic<int> g_dsffHeadRate(40);
 static std::atomic<bool> g_dsffSilentShowFov(true);
@@ -223,9 +222,6 @@ static bool ds_ff_esp_skeleton_enabled(void) {
 }
 static bool ds_ff_esp_weapon_enabled(void) {
     return g_dsffEspWeapon.load(std::memory_order_acquire);
-}
-static bool ds_ff_esp_vischeck_enabled(void) {
-    return g_dsffEspVisCheck.load(std::memory_order_acquire);
 }
 static bool ds_ff_aimbot_enabled(void) {
     return g_dsffAimbot.load(std::memory_order_acquire);
@@ -266,9 +262,6 @@ static void ds_ff_esp_set_skeleton(bool v) {
 }
 static void ds_ff_esp_set_weapon(bool v) {
     g_dsffEspWeapon.store(v, std::memory_order_release);
-}
-static void ds_ff_esp_set_vischeck(bool v) {
-    g_dsffEspVisCheck.store(v, std::memory_order_release);
 }
 static void ds_ff_aimbot_set_enabled(bool v) {
     g_dsffAimbot.store(v, std::memory_order_release);
@@ -1099,14 +1092,6 @@ static bool ds_ff_player_is_hidden_by_vis_mask(uint64_t player) {
         return (bits & kRequiredVisBits) != kRequiredVisBits;
     }
     return false;
-}
-
-static bool ds_ff_player_pvs_visible(uint64_t player) {
-    uint64_t visObj = ds_ff_read_ptr(player + kDSFFPlayerVisibleMaskObjOffset);
-    if (!ds_ff_valid(visObj)) return true;
-    uint32_t bits = ds_ff_read_u32(visObj + 0x10ULL, 0xFFFFFFFFu);
-    static const uint32_t kDynamicPvsBit = 1048576u;
-    return (bits & kDynamicPvsBit) != 0;
 }
 
 static int ds_ff_collect_local_teammates(uint64_t match, uint64_t localPlayer,
@@ -2265,7 +2250,6 @@ static void ds_ff_tick(void) {
         dst.knocked = knocked;
         dst.isBot = isBot;
         dst.visible = true;
-        dst.losVisible = isTrainingDummy ? true : ds_ff_player_pvs_visible(player);
         dst.hasSkelHead = false;
         dst.boneSegCount = 0;
         dst.weapon[0] = '\0';
@@ -2367,7 +2351,6 @@ static void ds_ff_tick(void) {
         dst.knocked = false;
         dst.isBot = true;
         dst.visible = true;
-        dst.losVisible = true;
         dst.hasSkelHead = false;
         dst.boneSegCount = 0;
         dst.weapon[0] = '\0';
