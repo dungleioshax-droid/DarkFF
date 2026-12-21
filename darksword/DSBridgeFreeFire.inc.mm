@@ -64,6 +64,9 @@ static const uint64_t kDSFFEntityRecycleOffset = 0x28ULL;
 static const uint64_t kDSFFEntityCachedTransformNodeDicOffset = 0x48ULL; // Dictionary<string, ITransformNode>
 static const uint64_t kDSFFEntityCachedTransformOffset = 0x58ULL;
 static const uint64_t kDSFFEntityPRIDataPoolOffset = 0x70ULL;
+static const uint64_t kDSFFPlayerIsFrozenKnockDownOffset = 0xE8ULL;      // COW.GamePlay.Player.IsFrozenKnockDown
+static const uint64_t kDSFFPlayerIsKnockedDownBleedOffset = 0x13C8ULL;   // COW.GamePlay.Player.IsKnockedDownBleed
+static const uint64_t kDSFFPlayerIsKnockDownBleedingGSOffset = 0x13C9ULL;// COW.GamePlay.Player.IsKnockDownBleedingFromGS
 static const uint64_t kDSFFPlayerIdStructOffset = 0x480ULL;
 static const uint64_t kDSFFPlayerMainCamTransformOffset = 0x460ULL;      // COW.GamePlay.Player.MainCameraTransform
 static const uint64_t kDSFFPlayerIdTeamIdSubOffset = 0x04ULL;
@@ -2199,6 +2202,13 @@ static void ds_ff_tick(void) {
             int32_t knockVal = 0;
             if (ds_ff_read_pri_i32(priPool, kDSFFPriIsKnockDownIndex, &knockVal)) {
                 knocked = (knockVal != 0);
+            }
+        }
+        if (!knocked && !isTrainingDummy) {
+            if (ds_ff_read_u8(player + kDSFFPlayerIsKnockedDownBleedOffset, 0) != 0 ||
+                ds_ff_read_u8(player + kDSFFPlayerIsKnockDownBleedingGSOffset, 0) != 0 ||
+                ds_ff_read_u8(player + kDSFFPlayerIsFrozenKnockDownOffset, 0) != 0) {
+                knocked = true;
             }
         }
         if (!isTrainingDummy && hpValid && hp <= 0) continue;
