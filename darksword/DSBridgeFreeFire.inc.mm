@@ -1975,11 +1975,10 @@ static void ds_ff_zero_axis_if_needed(uint64_t localPlayer) {
     if (hAxis && vAxis) {
         ds_ff_write(hAxis + kDSFFVirtualAxisValueOffset, &zero, sizeof(zero));
         ds_ff_write(vAxis + kDSFFVirtualAxisValueOffset, &zero, sizeof(zero));
-    } else {
-        DSFFVec3 zVec = {};
-        ds_ff_write(axisData + kDSFFAxisDataDeltaPosOffset, &zVec, sizeof(zVec));
-        ds_ff_write(axisData + kDSFFAxisDataCurrentDeltaOffset, &zVec, sizeof(zVec));
     }
+    DSFFVec3 zVec = {};
+    ds_ff_write(axisData + kDSFFAxisDataDeltaPosOffset, &zVec, sizeof(zVec));
+    ds_ff_write(axisData + kDSFFAxisDataCurrentDeltaOffset, &zVec, sizeof(zVec));
 }
 
 static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
@@ -2034,25 +2033,27 @@ static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
     float dtScale = dt * 60.0f;
 
     float speed = ds_ff_aim_speed();
-    float gain = (1.5f + 4.5f * speed) * dtScale;
-    float stepX = normErrX * gain;
-    float stepY = normErrY * gain;
-    float maxStep = (0.15f + 0.65f * speed) * dtScale;
-    float stepLen = sqrtf(stepX * stepX + stepY * stepY);
-    if (stepLen > maxStep && stepLen > 1e-5f) {
-        float s = maxStep / stepLen;
-        stepX *= s;
-        stepY *= s;
+    float pxGain = fminf(fmaxf((0.06f + 0.18f * speed) * dtScale, 0.03f), 0.30f);
+    float pxStepX = errX * pxGain;
+    float pxStepY = errY * pxGain;
+    float maxPxStep = (3.5f + 10.5f * speed) * dtScale;
+    float pxLen = sqrtf(pxStepX * pxStepX + pxStepY * pxStepY);
+    if (pxLen > maxPxStep && pxLen > 1e-4f) {
+        float s = maxPxStep / pxLen;
+        pxStepX *= s;
+        pxStepY *= s;
     }
 
     bool wrote = false;
+    DSFFVec3 deltaPos = { pxStepX, pxStepY, 0.0f };
+    if (ds_ff_write(axisData + kDSFFAxisDataDeltaPosOffset, &deltaPos, sizeof(deltaPos))) wrote = true;
+    if (ds_ff_write(axisData + kDSFFAxisDataCurrentDeltaOffset, &deltaPos, sizeof(deltaPos))) wrote = true;
     if (hAxis && vAxis) {
-        if (ds_ff_write(hAxis + kDSFFVirtualAxisValueOffset, &stepX, sizeof(stepX))) wrote = true;
-        if (ds_ff_write(vAxis + kDSFFVirtualAxisValueOffset, &stepY, sizeof(stepY))) wrote = true;
-    } else {
-        DSFFVec3 deltaPos = { stepX * 8.0f, stepY * 8.0f, 0.0f };
-        if (ds_ff_write(axisData + kDSFFAxisDataDeltaPosOffset, &deltaPos, sizeof(deltaPos))) wrote = true;
-        if (ds_ff_write(axisData + kDSFFAxisDataCurrentDeltaOffset, &deltaPos, sizeof(deltaPos))) wrote = true;
+        float vScale = 0.08f;
+        float vx = pxStepX * vScale;
+        float vy = pxStepY * vScale;
+        if (ds_ff_write(hAxis + kDSFFVirtualAxisValueOffset, &vx, sizeof(vx))) wrote = true;
+        if (ds_ff_write(vAxis + kDSFFVirtualAxisValueOffset, &vy, sizeof(vy))) wrote = true;
     }
 
     if (wrote) {
