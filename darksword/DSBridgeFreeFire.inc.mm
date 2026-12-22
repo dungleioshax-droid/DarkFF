@@ -163,8 +163,12 @@ static bool g_dsffBurstAimHead = false;
 static DSFFVec3 g_dsffBurstJitter = {};
 static CFAbsoluteTime g_dsffNextBoneRollAt = 0.0;
 static CFAbsoluteTime g_dsffLastAimStepAt = 0.0;
+static bool g_dsffAxisWasWriting = false;
+
+static void ds_ff_zero_axis_if_needed(uint64_t localPlayer);
 
 static void ds_ff_reset_aim_state(void) {
+    g_dsffAxisWasWriting = false;
     g_dsffLastFireBtnDownTime = -1.0f;
     g_dsffFirePulseUntil = 0.0;
     g_dsffWasFiring = false;
@@ -1962,6 +1966,22 @@ static bool ds_ff_find_right_axis_data(uint64_t localPlayer,
     return false;
 }
 
+static void ds_ff_zero_axis_if_needed(uint64_t localPlayer) {
+    if (!g_dsffAxisWasWriting) return;
+    g_dsffAxisWasWriting = false;
+    uint64_t axisData = 0, hAxis = 0, vAxis = 0;
+    if (!ds_ff_find_right_axis_data(localPlayer, &axisData, &hAxis, &vAxis, NULL)) return;
+    float zero = 0.0f;
+    if (hAxis && vAxis) {
+        ds_ff_write(hAxis + kDSFFVirtualAxisValueOffset, &zero, sizeof(zero));
+        ds_ff_write(vAxis + kDSFFVirtualAxisValueOffset, &zero, sizeof(zero));
+    } else {
+        DSFFVec3 zVec = {};
+        ds_ff_write(axisData + kDSFFAxisDataDeltaPosOffset, &zVec, sizeof(zVec));
+        ds_ff_write(axisData + kDSFFAxisDataCurrentDeltaOffset, &zVec, sizeof(zVec));
+    }
+}
+
 static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
                                     const float vp[16],
                                     float viewW,
@@ -1972,6 +1992,7 @@ static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
     if (!isFiring || !ds_ff_valid(localPlayer) || !ds_ff_vec3_finite(targetPos) ||
         viewW < 100.0f || viewH < 100.0f) {
         g_dsffLastAimStepAt = 0.0;
+        if (ds_ff_valid(localPlayer)) ds_ff_zero_axis_if_needed(localPlayer);
         return false;
     }
 
@@ -1983,15 +2004,19 @@ static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
     float targetU = 0.0f, targetV = 0.0f;
     if (!ds_ff_project_world_to_screen(vp, jittered, &targetU, &targetV)) {
         g_dsffLastAimStepAt = 0.0;
+        ds_ff_zero_axis_if_needed(localPlayer);
         if (outFailTag) *outFailTag = "NOPRJ";
         return false;
     }
 
-    float errX = (targetU - 0.5f) * viewW;
-    float errY = (0.5f - targetV) * viewH;
+    float normErrX = targetU - 0.5f;
+    float normErrY = 0.5f - targetV;
+    float errX = normErrX * viewW;
+    float errY = normErrY * viewH;
     float errDist = sqrtf(errX * errX + errY * errY);
-    if (!isfinite(errDist) || errDist <= 4.0f) {
+    if (!isfinite(errDist) || errDist <= 5.0f) {
         g_dsffLastAimStepAt = CFAbsoluteTimeGetCurrent();
+        ds_ff_zero_axis_if_needed(localPlayer);
         if (outFailTag) *outFailTag = "DZ";
         return false;
     }
@@ -2009,12 +2034,12 @@ static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
     float dtScale = dt * 60.0f;
 
     float speed = ds_ff_aim_speed();
-    float gain = fminf(fmaxf((0.04f + 0.14f * speed) * dtScale, 0.02f), 0.25f);
-    float stepX = errX * gain;
-    float stepY = errY * gain;
-    float maxStep = (4.0f + 12.0f * speed) * dtScale;
+    float gain = (1.5f + 4.5f * speed) * dtScale;
+    float stepX = normErrX * gain;
+    float stepY = normErrY * gain;
+    float maxStep = (0.15f + 0.65f * speed) * dtScale;
     float stepLen = sqrtf(stepX * stepX + stepY * stepY);
-    if (stepLen > maxStep && stepLen > 1e-4f) {
+    if (stepLen > maxStep && stepLen > 1e-5f) {
         float s = maxStep / stepLen;
         stepX *= s;
         stepY *= s;
@@ -2022,36 +2047,19 @@ static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
 
     bool wrote = false;
     if (hAxis && vAxis) {
-        float curH = 0.0f, curV = 0.0f;
-        if (!ds_ff_read(hAxis + kDSFFVirtualAxisValueOffset, &curH, sizeof(curH)) || !isfinite(curH)) {
-            curH = 0.0f;
-        }
-        if (!ds_ff_read(vAxis + kDSFFVirtualAxisValueOffset, &curV, sizeof(curV)) || !isfinite(curV)) {
-            curV = 0.0f;
-        }
-        float nextH = fminf(fmaxf(curH + stepX, -25.0f), 25.0f);
-        float nextV = fminf(fmaxf(curV + stepY, -25.0f), 25.0f);
-        if (ds_ff_write(hAxis + kDSFFVirtualAxisValueOffset, &nextH, sizeof(nextH))) wrote = true;
-        if (ds_ff_write(vAxis + kDSFFVirtualAxisValueOffset, &nextV, sizeof(nextV))) wrote = true;
-    }
-
-    DSFFVec3 deltaPos = {};
-    if (ds_ff_read(axisData + kDSFFAxisDataDeltaPosOffset, &deltaPos, sizeof(deltaPos)) &&
-        ds_ff_vec3_finite(deltaPos)) {
-        deltaPos.x = fminf(fmaxf(deltaPos.x + stepX, -25.0f), 25.0f);
-        deltaPos.y = fminf(fmaxf(deltaPos.y + stepY, -25.0f), 25.0f);
+        if (ds_ff_write(hAxis + kDSFFVirtualAxisValueOffset, &stepX, sizeof(stepX))) wrote = true;
+        if (ds_ff_write(vAxis + kDSFFVirtualAxisValueOffset, &stepY, sizeof(stepY))) wrote = true;
+    } else {
+        DSFFVec3 deltaPos = { stepX * 8.0f, stepY * 8.0f, 0.0f };
         if (ds_ff_write(axisData + kDSFFAxisDataDeltaPosOffset, &deltaPos, sizeof(deltaPos))) wrote = true;
+        if (ds_ff_write(axisData + kDSFFAxisDataCurrentDeltaOffset, &deltaPos, sizeof(deltaPos))) wrote = true;
     }
 
-    DSFFVec3 curDelta = {};
-    if (ds_ff_read(axisData + kDSFFAxisDataCurrentDeltaOffset, &curDelta, sizeof(curDelta)) &&
-        ds_ff_vec3_finite(curDelta)) {
-        curDelta.x = fminf(fmaxf(curDelta.x + stepX, -25.0f), 25.0f);
-        curDelta.y = fminf(fmaxf(curDelta.y + stepY, -25.0f), 25.0f);
-        if (ds_ff_write(axisData + kDSFFAxisDataCurrentDeltaOffset, &curDelta, sizeof(curDelta))) wrote = true;
+    if (wrote) {
+        g_dsffAxisWasWriting = true;
+    } else if (outFailTag) {
+        *outFailTag = "WRFAIL";
     }
-
-    if (!wrote && outFailTag) *outFailTag = "WRFAIL";
     return wrote;
 }
 
@@ -2532,6 +2540,7 @@ static void ds_ff_tick(void) {
         aimbotFired = ds_ff_apply_axis_aimbot(
             localPlayer, vp, viewW, viewH, chosenTarget, localFiring, &aimFailTag);
     } else {
+        if (ds_ff_valid(localPlayer)) ds_ff_zero_axis_if_needed(localPlayer);
         if (wantAimbot && hasTargetInFov && !localAliveForAim) {
             aimFailTag = "DEAD";
         }
