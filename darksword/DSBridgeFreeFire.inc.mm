@@ -69,6 +69,8 @@ static const uint64_t kDSFFPlayerOriginalNickNameOffset = 0x510ULL;
 static const uint64_t kDSFFPlayerIsClientBotOffset = 0x518ULL;
 static const uint64_t kDSFFPlayerUserControlHandlerOffset = 0x548ULL;
 static const uint64_t kDSFFUserControlAxisDataArrayOffset = 0x70ULL;
+static const uint64_t kDSFFAxisDataDeltaPosOffset = 0x1CULL;
+static const uint64_t kDSFFAxisDataCurrentDeltaOffset = 0x5CULL;
 static const uint64_t kDSFFAxisDataTypeOffset = 0xA0ULL;
 static const uint64_t kDSFFAxisDataHVirtualAxisOffset = 0xB8ULL;
 static const uint64_t kDSFFAxisDataVVirtualAxisOffset = 0xC0ULL;
@@ -1914,19 +1916,31 @@ static void ds_ff_consider_aim_target(const float vp[16],
     }
 }
 
-static bool ds_ff_find_right_virtual_axes(uint64_t localPlayer,
-                                          uint64_t *outHAxis,
-                                          uint64_t *outVAxis) {
-    if (!outHAxis || !outVAxis || !ds_ff_valid(localPlayer)) return false;
+static bool ds_ff_find_right_axis_data(uint64_t localPlayer,
+                                       uint64_t *outAxisData,
+                                       uint64_t *outHAxis,
+                                       uint64_t *outVAxis,
+                                       const char **outFailTag) {
+    if (!outAxisData || !outHAxis || !outVAxis || !ds_ff_valid(localPlayer)) {
+        if (outFailTag) *outFailTag = "NOLP";
+        return false;
+    }
     uint64_t uch = ds_ff_read_ptr(localPlayer + kDSFFPlayerUserControlHandlerOffset);
-    if (!ds_ff_valid(uch)) return false;
+    if (!ds_ff_valid(uch)) {
+        if (outFailTag) *outFailTag = "NOUCH";
+        return false;
+    }
 
     uint64_t axisArr = ds_ff_read_ptr(uch + kDSFFUserControlAxisDataArrayOffset);
-    if (!ds_ff_valid(axisArr)) return false;
+    if (!ds_ff_valid(axisArr)) {
+        if (outFailTag) *outFailTag = "NOARR";
+        return false;
+    }
 
     uint32_t arrLen = 0;
     if (!ds_ff_read(axisArr + kDSFFArrayLengthOffset, &arrLen, sizeof(arrLen)) ||
         arrLen == 0 || arrLen > 32) {
+        if (outFailTag) *outFailTag = "NOARR";
         return false;
     }
 
@@ -1937,14 +1951,14 @@ static bool ds_ff_find_right_virtual_axes(uint64_t localPlayer,
         if (!ds_ff_read(axisData + kDSFFAxisDataTypeOffset, &axisType, sizeof(axisType))) continue;
         if (axisType != kDSFFAxisDataTypeRight) continue;
 
+        *outAxisData = axisData;
         uint64_t hAxis = ds_ff_read_ptr(axisData + kDSFFAxisDataHVirtualAxisOffset);
         uint64_t vAxis = ds_ff_read_ptr(axisData + kDSFFAxisDataVVirtualAxisOffset);
-        if (ds_ff_valid(hAxis) && ds_ff_valid(vAxis)) {
-            *outHAxis = hAxis;
-            *outVAxis = vAxis;
-            return true;
-        }
+        *outHAxis = ds_ff_valid(hAxis) ? hAxis : 0;
+        *outVAxis = ds_ff_valid(vAxis) ? vAxis : 0;
+        return true;
     }
+    if (outFailTag) *outFailTag = "NORIG";
     return false;
 }
 
@@ -1953,7 +1967,8 @@ static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
                                     float viewW,
                                     float viewH,
                                     const DSFFVec3 &targetPos,
-                                    bool isFiring) {
+                                    bool isFiring,
+                                    const char **outFailTag) {
     if (!isFiring || !ds_ff_valid(localPlayer) || !ds_ff_vec3_finite(targetPos) ||
         viewW < 100.0f || viewH < 100.0f) {
         g_dsffLastAimStepAt = 0.0;
@@ -1968,6 +1983,7 @@ static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
     float targetU = 0.0f, targetV = 0.0f;
     if (!ds_ff_project_world_to_screen(vp, jittered, &targetU, &targetV)) {
         g_dsffLastAimStepAt = 0.0;
+        if (outFailTag) *outFailTag = "NOPRJ";
         return false;
     }
 
@@ -1976,11 +1992,12 @@ static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
     float errDist = sqrtf(errX * errX + errY * errY);
     if (!isfinite(errDist) || errDist <= 4.0f) {
         g_dsffLastAimStepAt = CFAbsoluteTimeGetCurrent();
+        if (outFailTag) *outFailTag = "DZ";
         return false;
     }
 
-    uint64_t hAxis = 0, vAxis = 0;
-    if (!ds_ff_find_right_virtual_axes(localPlayer, &hAxis, &vAxis)) {
+    uint64_t axisData = 0, hAxis = 0, vAxis = 0;
+    if (!ds_ff_find_right_axis_data(localPlayer, &axisData, &hAxis, &vAxis, outFailTag)) {
         return false;
     }
 
@@ -2003,19 +2020,39 @@ static bool ds_ff_apply_axis_aimbot(uint64_t localPlayer,
         stepY *= s;
     }
 
-    float curH = 0.0f, curV = 0.0f;
-    if (!ds_ff_read(hAxis + kDSFFVirtualAxisValueOffset, &curH, sizeof(curH)) || !isfinite(curH)) {
-        curH = 0.0f;
-    }
-    if (!ds_ff_read(vAxis + kDSFFVirtualAxisValueOffset, &curV, sizeof(curV)) || !isfinite(curV)) {
-        curV = 0.0f;
+    bool wrote = false;
+    if (hAxis && vAxis) {
+        float curH = 0.0f, curV = 0.0f;
+        if (!ds_ff_read(hAxis + kDSFFVirtualAxisValueOffset, &curH, sizeof(curH)) || !isfinite(curH)) {
+            curH = 0.0f;
+        }
+        if (!ds_ff_read(vAxis + kDSFFVirtualAxisValueOffset, &curV, sizeof(curV)) || !isfinite(curV)) {
+            curV = 0.0f;
+        }
+        float nextH = fminf(fmaxf(curH + stepX, -25.0f), 25.0f);
+        float nextV = fminf(fmaxf(curV + stepY, -25.0f), 25.0f);
+        if (ds_ff_write(hAxis + kDSFFVirtualAxisValueOffset, &nextH, sizeof(nextH))) wrote = true;
+        if (ds_ff_write(vAxis + kDSFFVirtualAxisValueOffset, &nextV, sizeof(nextV))) wrote = true;
     }
 
-    float nextH = fminf(fmaxf(curH + stepX, -25.0f), 25.0f);
-    float nextV = fminf(fmaxf(curV + stepY, -25.0f), 25.0f);
-    bool wroteH = ds_ff_write(hAxis + kDSFFVirtualAxisValueOffset, &nextH, sizeof(nextH));
-    bool wroteV = ds_ff_write(vAxis + kDSFFVirtualAxisValueOffset, &nextV, sizeof(nextV));
-    return wroteH || wroteV;
+    DSFFVec3 deltaPos = {};
+    if (ds_ff_read(axisData + kDSFFAxisDataDeltaPosOffset, &deltaPos, sizeof(deltaPos)) &&
+        ds_ff_vec3_finite(deltaPos)) {
+        deltaPos.x = fminf(fmaxf(deltaPos.x + stepX, -25.0f), 25.0f);
+        deltaPos.y = fminf(fmaxf(deltaPos.y + stepY, -25.0f), 25.0f);
+        if (ds_ff_write(axisData + kDSFFAxisDataDeltaPosOffset, &deltaPos, sizeof(deltaPos))) wrote = true;
+    }
+
+    DSFFVec3 curDelta = {};
+    if (ds_ff_read(axisData + kDSFFAxisDataCurrentDeltaOffset, &curDelta, sizeof(curDelta)) &&
+        ds_ff_vec3_finite(curDelta)) {
+        curDelta.x = fminf(fmaxf(curDelta.x + stepX, -25.0f), 25.0f);
+        curDelta.y = fminf(fmaxf(curDelta.y + stepY, -25.0f), 25.0f);
+        if (ds_ff_write(axisData + kDSFFAxisDataCurrentDeltaOffset, &curDelta, sizeof(curDelta))) wrote = true;
+    }
+
+    if (!wrote && outFailTag) *outFailTag = "WRFAIL";
+    return wrote;
 }
 
 #pragma mark - Free Fire Main Tick
@@ -2488,12 +2525,16 @@ static void ds_ff_tick(void) {
     bool aimbotFired = false;
     bool burstUseHead = false;
     bool hasTargetInFov = ds_ff_valid(bestSilentEntity);
+    const char *aimFailTag = NULL;
     if (wantAimbot && localAliveForAim && hasTargetInFov) {
         burstUseHead = ds_ff_resolve_burst_bone(bestSilentEntity, localFiring);
         const DSFFVec3 &chosenTarget = burstUseHead ? bestSilentHead : bestSilentBody;
         aimbotFired = ds_ff_apply_axis_aimbot(
-            localPlayer, vp, viewW, viewH, chosenTarget, localFiring);
+            localPlayer, vp, viewW, viewH, chosenTarget, localFiring, &aimFailTag);
     } else {
+        if (wantAimbot && hasTargetInFov && !localAliveForAim) {
+            aimFailTag = "DEAD";
+        }
         g_dsffWasFiring = false;
         g_dsffLastAimTargetPtr = 0;
         g_dsffLastAimStepAt = 0.0;
@@ -2506,7 +2547,8 @@ static void ds_ff_tick(void) {
     char mgName[16] = {};
     ds_ff_read_il2cpp_class_name(matchGame, mgName, sizeof(mgName));
     const char *aimTag = wantAimbot
-        ? (aimbotFired ? (burstUseHead ? "HEAD" : "BODY") : (hasTargetInFov ? "LOCK" : "ON"))
+        ? (aimbotFired ? (burstUseHead ? "HEAD" : "BODY")
+                       : (aimFailTag ? aimFailTag : (hasTargetInFov ? "LOCK" : "ON")))
         : "OFF";
     ds_ff_set_status("PID:%u %s T:%d B:%d A:%s",
                      g_dsffPid, mgName[0] ? mgName : "MG",
