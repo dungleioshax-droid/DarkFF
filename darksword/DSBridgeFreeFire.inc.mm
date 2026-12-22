@@ -75,6 +75,12 @@ static const uint64_t kDSFFPlayerLastFireBtnDownTimeOffset = 0x19ECULL;
 static const uint64_t kDSFFPlayerCurrentAimRotOffset = 0x1C94ULL;
 static const uint64_t kDSFFWeaponItemIdOffset = 0x10ULL;
 static const uint64_t kDSFFWeaponNameStrOffset = 0x18ULL;
+static const uint64_t kDSFFWeaponDataOffset = 0x28ULL;
+static const uint64_t kDSFFWeaponDataName1Offset = 0x10ULL;
+static const uint64_t kDSFFWeaponDataName2Offset = 0x20ULL;
+static const uint64_t kDSFFWeaponDataName3Offset = 0x28ULL;
+static const uint64_t kDSFFWeaponDataItemIdOffset = 0x30ULL;
+static const uint32_t kDSFFFistWeaponId = 1U;
 static const uint64_t kDSFFPlayerHeadNodeOffset = 0x718ULL;
 static const uint64_t kDSFFPlayerHipNodeOffset = 0x720ULL;
 static const uint64_t kDSFFPlayerWorkData1Offset = 0x8A0ULL;
@@ -1628,17 +1634,34 @@ static void ds_ff_read_player_weapon(uint64_t player, uint64_t priPool,
     if (!outBuf || outCap == 0) return;
     outBuf[0] = '\0';
 
-    uint64_t weapon = ds_ff_read_ptr(player + kDSFFPlayerActiveWeaponOffset);
+    // 0x1970 (CEMHJOIHAHH) holds the player's actual equipped weapon; 0x678 is ActiveUISightingWeapon.
+    uint64_t weapon = ds_ff_read_ptr(player + kDSFFPlayerFallbackWeaponOffset);
     if (!ds_ff_valid(weapon)) {
-        weapon = ds_ff_read_ptr(player + kDSFFPlayerFallbackWeaponOffset);
+        weapon = ds_ff_read_ptr(player + kDSFFPlayerActiveWeaponOffset);
     }
 
     char raw[64] = {};
     uint32_t itemId = 0;
     if (ds_ff_valid(weapon)) {
+        itemId = ds_ff_read_u32(weapon + kDSFFWeaponItemIdOffset, 0);
         uint64_t namePtr = ds_ff_read_ptr(weapon + kDSFFWeaponNameStrOffset);
         ds_ff_read_il2cpp_string(namePtr, raw, sizeof(raw));
-        itemId = ds_ff_read_u32(weapon + kDSFFWeaponItemIdOffset, 0);
+
+        uint64_t weaponData = ds_ff_read_ptr(weapon + kDSFFWeaponDataOffset);
+        if (ds_ff_valid(weaponData)) {
+            if (itemId == 0) {
+                itemId = ds_ff_read_u32(weaponData + kDSFFWeaponDataItemIdOffset, 0);
+            }
+            const uint64_t nameOffsets[3] = {
+                kDSFFWeaponDataName1Offset,
+                kDSFFWeaponDataName2Offset,
+                kDSFFWeaponDataName3Offset,
+            };
+            for (int i = 0; i < 3 && raw[0] == '\0'; i++) {
+                uint64_t sPtr = ds_ff_read_ptr(weaponData + nameOffsets[i]);
+                ds_ff_read_il2cpp_string(sPtr, raw, sizeof(raw));
+            }
+        }
     }
     if (itemId == 0 && ds_ff_valid(priPool)) {
         int32_t priItem = 0;
@@ -1652,11 +1675,12 @@ static void ds_ff_read_player_weapon(uint64_t player, uint64_t priPool,
         if (strncmp(clean, "WEAPON_", 7) == 0) clean += 7;
         else if (strncmp(clean, "Weapon_", 7) == 0) clean += 7;
         else if (strncmp(clean, "ITEM_", 5) == 0) clean += 5;
+        else if (strncmp(clean, "Item_", 5) == 0) clean += 5;
         strlcpy(outBuf, clean, outCap);
         return;
     }
 
-    if (itemId != 0) {
+    if (itemId != 0 && itemId != kDSFFFistWeaponId) {
         snprintf(outBuf, outCap, "WPN %u", itemId);
     } else {
         strlcpy(outBuf, "Fist", outCap);
