@@ -700,6 +700,7 @@ static bool ds_ff_esp_show_bots_enabled(void);
 static bool ds_ff_esp_skeleton_enabled(void);
 static bool ds_ff_esp_weapon_enabled(void);
 static bool ds_ff_aimbot_enabled(void);
+static bool ds_ff_no_recoil_enabled(void);
 static int ds_ff_head_rate(void);
 static bool ds_ff_silent_show_fov_enabled(void);
 static float ds_ff_silent_fov(void);
@@ -713,6 +714,7 @@ static void ds_ff_esp_set_show_bots(bool v);
 static void ds_ff_esp_set_skeleton(bool v);
 static void ds_ff_esp_set_weapon(bool v);
 static void ds_ff_aimbot_set_enabled(bool v);
+static void ds_ff_no_recoil_set_enabled(bool v);
 static void ds_ff_head_rate_set(int percent);
 static void ds_ff_silent_show_fov_set_enabled(bool v);
 static void ds_ff_silent_set_fov(float radiusPt);
@@ -729,6 +731,7 @@ static NSString * const kDSFFEspShowBotsKey = @"ff_esp_show_bots";
 static NSString * const kDSFFEspSkeletonKey = @"ff_esp_skeleton";
 static NSString * const kDSFFEspWeaponKey = @"ff_esp_weapon";
 static NSString * const kDSFFAimbotKey = @"ff_aimbot";
+static NSString * const kDSFFNoRecoilKey = @"ff_no_recoil";
 static NSString * const kDSFFHeadRateKey = @"ff_head_rate";
 static NSString * const kDSFFAimSpeedKey = @"ff_aim_speed";
 static NSString * const kDSFFSilentShowFovKey = @"ff_silent_show_fov";
@@ -1144,6 +1147,9 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     UIView *_aimRowDivider;
     UILabel *_showFovLabel;
     DSGlassSwitch *_showFovSwitch;
+    UIView *_aimRowDivider2;
+    UILabel *_noRecoilLabel;
+    DSGlassSwitch *_noRecoilSwitch;
 
     UILabel *_speedTitleLabel;
     UILabel *_speedValueLabel;
@@ -1408,6 +1414,9 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _aimRowDivider = [self dsMakeDividerInView:_aimLeftCard];
     _showFovLabel = [self dsMakeRowLabel:@"Show FOV" inView:_aimLeftCard];
     _showFovSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_aimLeftCard];
+    _aimRowDivider2 = [self dsMakeDividerInView:_aimLeftCard];
+    _noRecoilLabel = [self dsMakeRowLabel:@"No Recoil" inView:_aimLeftCard];
+    _noRecoilSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_aimLeftCard];
 
     _speedTitleLabel = [self dsMakeRowLabel:@"Aim Speed" inView:_aimRightCard];
     _speedValueLabel = [self dsMakeRowLabel:@"35%" inView:_aimRightCard];
@@ -1601,6 +1610,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _weaponSwitch.on = loadBoolDefault(kDSFFEspWeaponKey, YES);
     _aimbotSwitch.on = loadBoolDefault(kDSFFAimbotKey, NO);
     _showFovSwitch.on = loadBoolDefault(kDSFFSilentShowFovKey, YES);
+    _noRecoilSwitch.on = loadBoolDefault(kDSFFNoRecoilKey, NO);
     _streamerSwitch.on = loadBoolDefault(kDSFFStreamerModeKey, NO);
 
     id storedFov = [defaults objectForKey:kDSFFSilentFovKey];
@@ -1718,7 +1728,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         NSArray<DSGlassSwitch *> *switches = @[
             self->_espSwitch, self->_boxSwitch, self->_lineSwitch, self->_skeletonSwitch,
             self->_healthSwitch, self->_nameDistSwitch, self->_weaponSwitch, self->_botsSwitch,
-            self->_aimbotSwitch, self->_showFovSwitch
+            self->_aimbotSwitch, self->_showFovSwitch, self->_noRecoilSwitch
         ];
         for (DSGlassSwitch *sw in switches) {
             sw.onTintColor = accent;
@@ -1864,6 +1874,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_ff_esp_set_weapon(_weaponSwitch.on);
     int headRateInt = (int)lroundf(_headRateSlider.value);
     ds_ff_aimbot_set_enabled(_aimbotSwitch.on);
+    ds_ff_no_recoil_set_enabled(_noRecoilSwitch.on);
     ds_ff_head_rate_set(headRateInt);
     ds_ff_silent_show_fov_set_enabled(_showFovSwitch.on);
     ds_ff_silent_set_fov(_fovSlider.value);
@@ -1885,6 +1896,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [defaults setBool:_skeletonSwitch.on forKey:kDSFFEspSkeletonKey];
     [defaults setBool:_weaponSwitch.on forKey:kDSFFEspWeaponKey];
     [defaults setBool:_aimbotSwitch.on forKey:kDSFFAimbotKey];
+    [defaults setBool:_noRecoilSwitch.on forKey:kDSFFNoRecoilKey];
     [defaults setBool:_showFovSwitch.on forKey:kDSFFSilentShowFovKey];
     [defaults setBool:_streamerSwitch.on forKey:kDSFFStreamerModeKey];
     [defaults setFloat:_fovSlider.value forKey:kDSFFSilentFovKey];
@@ -2003,6 +2015,9 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         _aimRowDivider.frame = CGRectMake(12.0, 66.0, MAX(0.0, leftW - 24.0), 0.5);
         _showFovLabel.frame = CGRectMake(12.0, 67.0, MAX(20.0, leftW - 70.0), rH);
         _showFovSwitch.frame = CGRectMake(leftW - 56.0, 67.0 + (rH - 24.0) * 0.5, 44.0, 24.0);
+        _aimRowDivider2.frame = CGRectMake(12.0, 103.0, MAX(0.0, leftW - 24.0), 0.5);
+        _noRecoilLabel.frame = CGRectMake(12.0, 104.0, MAX(20.0, leftW - 70.0), rH);
+        _noRecoilSwitch.frame = CGRectMake(leftW - 56.0, 104.0 + (rH - 24.0) * 0.5, 44.0, 24.0);
 
         CGFloat sTop = 32.0;
         CGFloat sBlock = MAX(42.0, (vh - sTop - 8.0) / 3.0);
@@ -2187,6 +2202,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [_weaponSwitch setOn:YES animated:YES];
     [_aimbotSwitch setOn:NO animated:YES];
     [_showFovSwitch setOn:YES animated:YES];
+    [_noRecoilSwitch setOn:NO animated:YES];
     [_streamerSwitch setOn:NO animated:YES];
     [_fovSlider setValue:85.0f animated:YES];
     [_speedSlider setValue:0.35f animated:YES];

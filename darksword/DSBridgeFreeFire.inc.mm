@@ -81,6 +81,18 @@ static const uint64_t kDSFFWeaponDataName2Offset = 0x20ULL;
 static const uint64_t kDSFFWeaponDataName3Offset = 0x28ULL;
 static const uint64_t kDSFFWeaponDataItemIdOffset = 0x30ULL;
 static const uint32_t kDSFFFistWeaponId = 1U;
+static const uint64_t kDSFFWeaponGunFeelProfileOffset = 0x328ULL;
+static const uint64_t kDSFFGunFeelVisualPitchScaleOffset = 0x88ULL;
+static const uint64_t kDSFFGunFeelVisualFollowRecoilOffset = 0x8CULL;
+static const uint64_t kDSFFGunFeelCrouchRecoilScaleOffset = 0xB8ULL;
+static const uint64_t kDSFFGunFeelHipRecoilYawScaleOffset = 0xE4ULL;
+static const uint64_t kDSFFGunFeelAdsRecoilPitchScaleOffset = 0x1A8ULL;
+static const uint64_t kDSFFGunFeelAdsRecoilYawScaleOffset = 0x1D8ULL;
+static const uint64_t kDSFFGunFeelHipRecoilPitchScaleOffset = 0x1E8ULL;
+static const uint64_t kDSFFGunFeelVisualYawScaleOffset = 0x210ULL;
+static const uint64_t kDSFFGunFeelEnableRecoilOffset = 0x214ULL;
+static const uint64_t kDSFFGunFeelEnableVisualRecoilOffset = 0x215ULL;
+static const uint64_t kDSFFGunFeelEnableLegacyShakeOffset = 0x217ULL;
 static const uint64_t kDSFFPlayerHeadNodeOffset = 0x718ULL;
 static const uint64_t kDSFFPlayerHipNodeOffset = 0x720ULL;
 static const uint64_t kDSFFPlayerWorkData1Offset = 0x8A0ULL;
@@ -198,6 +210,7 @@ static std::atomic<bool> g_dsffEspShowBots(true);
 static std::atomic<bool> g_dsffEspSkeleton(true);
 static std::atomic<bool> g_dsffEspWeapon(true);
 static std::atomic<bool> g_dsffAimbot(false);
+static std::atomic<bool> g_dsffNoRecoil(false);
 static std::atomic<int> g_dsffHeadRate(40);
 static std::atomic<bool> g_dsffSilentShowFov(true);
 static std::atomic<float> g_dsffSilentFov(85.0f);
@@ -231,6 +244,9 @@ static bool ds_ff_esp_weapon_enabled(void) {
 }
 static bool ds_ff_aimbot_enabled(void) {
     return g_dsffAimbot.load(std::memory_order_acquire);
+}
+static bool ds_ff_no_recoil_enabled(void) {
+    return g_dsffNoRecoil.load(std::memory_order_acquire);
 }
 static int ds_ff_head_rate(void) {
     return g_dsffHeadRate.load(std::memory_order_acquire);
@@ -271,6 +287,9 @@ static void ds_ff_esp_set_weapon(bool v) {
 }
 static void ds_ff_aimbot_set_enabled(bool v) {
     g_dsffAimbot.store(v, std::memory_order_release);
+}
+static void ds_ff_no_recoil_set_enabled(bool v) {
+    g_dsffNoRecoil.store(v, std::memory_order_release);
 }
 static void ds_ff_head_rate_set(int percent) {
     if (percent < 0) percent = 0;
@@ -359,7 +378,10 @@ static void ds_ff_stop_proc_watcher(void) {
     }
 }
 
+static void ds_ff_reset_recoil_cache(void);
+
 static void ds_ff_detach(bool targetAlive) {
+    ds_ff_reset_recoil_cache();
     ds_ff_stop_proc_watcher();
     ds_ff_clear_published();
     ds_debug_shmem_release_owner(DSDebugShmemOwner::FreeFire, targetAlive ? YES : NO);
@@ -1687,6 +1709,113 @@ static void ds_ff_read_player_weapon(uint64_t player, uint64_t priPool,
     }
 }
 
+#pragma mark - Free Fire No Recoil
+
+struct DSFFRecoilProfileBackup {
+    uint64_t profilePtr;
+    uint64_t epoch;
+    float visualPitchScale;
+    float visualFollowRealRecoil;
+    float crouchRecoilScale;
+    float hipRecoilYawScale;
+    float adsRecoilPitchScale;
+    float adsRecoilYawScale;
+    float hipRecoilPitchScale;
+    float visualYawScale;
+    uint8_t enableRecoil;
+    uint8_t enableVisualRecoil;
+    uint8_t enableLegacyShake;
+};
+
+static const int kDSFFMaxRecoilBackups = 16;
+static DSFFRecoilProfileBackup g_dsffRecoilBackups[kDSFFMaxRecoilBackups] = {};
+static int g_dsffRecoilBackupCount = 0;
+
+static void ds_ff_reset_recoil_cache(void) {
+    g_dsffRecoilBackupCount = 0;
+}
+
+static void ds_ff_restore_recoil_profiles(void) {
+    for (int i = 0; i < g_dsffRecoilBackupCount; i++) {
+        const DSFFRecoilProfileBackup &b = g_dsffRecoilBackups[i];
+        if (!ds_ff_valid(b.profilePtr) || b.epoch != g_dsffMatchEpoch) continue;
+        ds_ff_write(b.profilePtr + kDSFFGunFeelVisualPitchScaleOffset, &b.visualPitchScale, sizeof(float));
+        ds_ff_write(b.profilePtr + kDSFFGunFeelVisualFollowRecoilOffset, &b.visualFollowRealRecoil, sizeof(float));
+        ds_ff_write(b.profilePtr + kDSFFGunFeelCrouchRecoilScaleOffset, &b.crouchRecoilScale, sizeof(float));
+        ds_ff_write(b.profilePtr + kDSFFGunFeelHipRecoilYawScaleOffset, &b.hipRecoilYawScale, sizeof(float));
+        ds_ff_write(b.profilePtr + kDSFFGunFeelAdsRecoilPitchScaleOffset, &b.adsRecoilPitchScale, sizeof(float));
+        ds_ff_write(b.profilePtr + kDSFFGunFeelAdsRecoilYawScaleOffset, &b.adsRecoilYawScale, sizeof(float));
+        ds_ff_write(b.profilePtr + kDSFFGunFeelHipRecoilPitchScaleOffset, &b.hipRecoilPitchScale, sizeof(float));
+        ds_ff_write(b.profilePtr + kDSFFGunFeelVisualYawScaleOffset, &b.visualYawScale, sizeof(float));
+        ds_ff_write(b.profilePtr + kDSFFGunFeelEnableRecoilOffset, &b.enableRecoil, sizeof(uint8_t));
+        ds_ff_write(b.profilePtr + kDSFFGunFeelEnableVisualRecoilOffset, &b.enableVisualRecoil, sizeof(uint8_t));
+        ds_ff_write(b.profilePtr + kDSFFGunFeelEnableLegacyShakeOffset, &b.enableLegacyShake, sizeof(uint8_t));
+    }
+    g_dsffRecoilBackupCount = 0;
+}
+
+static void ds_ff_apply_no_recoil(uint64_t localPlayer, bool enable) {
+    if (!enable) {
+        if (g_dsffRecoilBackupCount > 0) {
+            ds_ff_restore_recoil_profiles();
+        }
+        return;
+    }
+    if (!ds_ff_valid(localPlayer)) return;
+
+    uint64_t weapon = ds_ff_read_ptr(localPlayer + kDSFFPlayerFallbackWeaponOffset);
+    if (!ds_ff_valid(weapon)) {
+        weapon = ds_ff_read_ptr(localPlayer + kDSFFPlayerActiveWeaponOffset);
+    }
+    if (!ds_ff_valid(weapon)) return;
+
+    uint64_t profile = ds_ff_read_ptr(weapon + kDSFFWeaponGunFeelProfileOffset);
+    if (!ds_ff_valid(profile)) return;
+
+    for (int i = 0; i < g_dsffRecoilBackupCount; i++) {
+        if (g_dsffRecoilBackups[i].profilePtr == profile &&
+            g_dsffRecoilBackups[i].epoch == g_dsffMatchEpoch) {
+            return;
+        }
+    }
+
+    DSFFRecoilProfileBackup b = {};
+    b.profilePtr = profile;
+    b.epoch = g_dsffMatchEpoch;
+    bool ok = true;
+    ok = ok && ds_ff_read(profile + kDSFFGunFeelVisualPitchScaleOffset, &b.visualPitchScale, sizeof(float));
+    ok = ok && ds_ff_read(profile + kDSFFGunFeelVisualFollowRecoilOffset, &b.visualFollowRealRecoil, sizeof(float));
+    ok = ok && ds_ff_read(profile + kDSFFGunFeelCrouchRecoilScaleOffset, &b.crouchRecoilScale, sizeof(float));
+    ok = ok && ds_ff_read(profile + kDSFFGunFeelHipRecoilYawScaleOffset, &b.hipRecoilYawScale, sizeof(float));
+    ok = ok && ds_ff_read(profile + kDSFFGunFeelAdsRecoilPitchScaleOffset, &b.adsRecoilPitchScale, sizeof(float));
+    ok = ok && ds_ff_read(profile + kDSFFGunFeelAdsRecoilYawScaleOffset, &b.adsRecoilYawScale, sizeof(float));
+    ok = ok && ds_ff_read(profile + kDSFFGunFeelHipRecoilPitchScaleOffset, &b.hipRecoilPitchScale, sizeof(float));
+    ok = ok && ds_ff_read(profile + kDSFFGunFeelVisualYawScaleOffset, &b.visualYawScale, sizeof(float));
+    ok = ok && ds_ff_read(profile + kDSFFGunFeelEnableRecoilOffset, &b.enableRecoil, sizeof(uint8_t));
+    ok = ok && ds_ff_read(profile + kDSFFGunFeelEnableVisualRecoilOffset, &b.enableVisualRecoil, sizeof(uint8_t));
+    ok = ok && ds_ff_read(profile + kDSFFGunFeelEnableLegacyShakeOffset, &b.enableLegacyShake, sizeof(uint8_t));
+    if (!ok) return;
+
+    int slot = (g_dsffRecoilBackupCount < kDSFFMaxRecoilBackups)
+        ? g_dsffRecoilBackupCount++
+        : 0;
+    g_dsffRecoilBackups[slot] = b;
+
+    float zeroF = 0.0f;
+    uint8_t zeroB = 0;
+    ds_ff_write(profile + kDSFFGunFeelVisualPitchScaleOffset, &zeroF, sizeof(float));
+    ds_ff_write(profile + kDSFFGunFeelVisualFollowRecoilOffset, &zeroF, sizeof(float));
+    ds_ff_write(profile + kDSFFGunFeelCrouchRecoilScaleOffset, &zeroF, sizeof(float));
+    ds_ff_write(profile + kDSFFGunFeelHipRecoilYawScaleOffset, &zeroF, sizeof(float));
+    ds_ff_write(profile + kDSFFGunFeelAdsRecoilPitchScaleOffset, &zeroF, sizeof(float));
+    ds_ff_write(profile + kDSFFGunFeelAdsRecoilYawScaleOffset, &zeroF, sizeof(float));
+    ds_ff_write(profile + kDSFFGunFeelHipRecoilPitchScaleOffset, &zeroF, sizeof(float));
+    ds_ff_write(profile + kDSFFGunFeelVisualYawScaleOffset, &zeroF, sizeof(float));
+    ds_ff_write(profile + kDSFFGunFeelEnableRecoilOffset, &zeroB, sizeof(uint8_t));
+    ds_ff_write(profile + kDSFFGunFeelEnableVisualRecoilOffset, &zeroB, sizeof(uint8_t));
+    ds_ff_write(profile + kDSFFGunFeelEnableLegacyShakeOffset, &zeroB, sizeof(uint8_t));
+}
+
 #pragma mark - Free Fire Aimbot (Fire-Lock)
 
 static inline bool ds_ff_vec3_finite(const DSFFVec3 &v) {
@@ -1916,7 +2045,11 @@ static bool ds_ff_apply_aimbot(uint64_t localPlayer,
 static void ds_ff_tick(void) {
     bool wantEsp = ds_ff_esp_enabled();
     bool wantAimbot = ds_ff_aimbot_enabled();
-    if (!wantEsp && !wantAimbot) {
+    bool wantNoRecoil = ds_ff_no_recoil_enabled();
+    if (!wantEsp && !wantAimbot && !wantNoRecoil) {
+        if (g_dsffRecoilBackupCount > 0) {
+            ds_ff_restore_recoil_profiles();
+        }
         if (g_dsffHasSource.load(std::memory_order_acquire)) {
             ds_ff_clear_published();
         }
@@ -1964,9 +2097,11 @@ static void ds_ff_tick(void) {
         g_dsffMatchEpoch++;
         g_dsffCameraMatrixDetected = false;
         g_dsffCameraMatrixVerifiedWithLocal = false;
+        ds_ff_reset_recoil_cache();
     }
 
     uint64_t localPlayer = ds_ff_read_ptr(match + kDSFFMatchLocalPlayerOffset);
+    ds_ff_apply_no_recoil(localPlayer, wantNoRecoil);
     int32_t localFactionId = -1;
     int32_t localTrainingZone = -1;
     DSFFVec3 localPos = {};
