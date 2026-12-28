@@ -1843,6 +1843,10 @@ typedef DSIOHIDEventRef (*DSIOHIDEventCreateDigitizerFingerEventWithQualityFn)(
     CFAllocatorRef, AbsoluteTime, uint32_t, uint32_t, uint32_t,
     double, double, double, double, double, double, double,
     double, double, double, Boolean, Boolean, uint32_t);
+typedef DSIOHIDEventRef (*DSIOHIDEventCreateDigitizerFingerEventFn)(
+    CFAllocatorRef, AbsoluteTime, uint32_t, uint32_t, uint32_t,
+    double, double, double, double, double,
+    Boolean, Boolean, uint32_t);
 typedef void (*DSIOHIDEventAppendEventFn)(DSIOHIDEventRef, DSIOHIDEventRef);
 typedef void (*DSIOHIDEventSetIntegerValueFn)(DSIOHIDEventRef, uint32_t, int);
 typedef void (*DSIOHIDEventSetSenderIDFn)(DSIOHIDEventRef, uint64_t);
@@ -1860,6 +1864,7 @@ struct DSIOHIDApi {
     bool ok;
     DSIOHIDEventCreateDigitizerEventFn createDigitizer;
     DSIOHIDEventCreateDigitizerFingerEventWithQualityFn createFinger;
+    DSIOHIDEventCreateDigitizerFingerEventFn createFingerSimple;
     DSIOHIDEventAppendEventFn appendEvent;
     DSIOHIDEventSetIntegerValueFn setInt;
     DSIOHIDEventSetSenderIDFn setSender;
@@ -1893,6 +1898,7 @@ static bool ds_ff_ensure_hid_api(void) {
     if (!h) return false;
     g_dsffHidApi.createDigitizer = (DSIOHIDEventCreateDigitizerEventFn)dlsym(h, "IOHIDEventCreateDigitizerEvent");
     g_dsffHidApi.createFinger = (DSIOHIDEventCreateDigitizerFingerEventWithQualityFn)dlsym(h, "IOHIDEventCreateDigitizerFingerEventWithQuality");
+    g_dsffHidApi.createFingerSimple = (DSIOHIDEventCreateDigitizerFingerEventFn)dlsym(h, "IOHIDEventCreateDigitizerFingerEvent");
     g_dsffHidApi.appendEvent = (DSIOHIDEventAppendEventFn)dlsym(h, "IOHIDEventAppendEvent");
     g_dsffHidApi.setInt = (DSIOHIDEventSetIntegerValueFn)dlsym(h, "IOHIDEventSetIntegerValue");
     g_dsffHidApi.setSender = (DSIOHIDEventSetSenderIDFn)dlsym(h, "IOHIDEventSetSenderID");
@@ -1906,7 +1912,8 @@ static bool ds_ff_ensure_hid_api(void) {
         g_dsffHidApi.bksSendToAppPid = (DSBKSHIDEventSendToAppBundleIdPidFn)dlsym(bks, "BKSHIDEventSendToApplicationWithBundleIDAndPid");
         g_dsffHidApi.bksSetDigitizerInfo = (DSBKSHIDEventSetDigitizerInfoFn)dlsym(bks, "BKSHIDEventSetDigitizerInfo");
     }
-    g_dsffHidApi.ok = (g_dsffHidApi.createDigitizer && g_dsffHidApi.createFinger &&
+    g_dsffHidApi.ok = (g_dsffHidApi.createDigitizer &&
+                       (g_dsffHidApi.createFinger || g_dsffHidApi.createFingerSimple) &&
                        g_dsffHidApi.appendEvent && g_dsffHidApi.setInt &&
                        g_dsffHidApi.setSender && g_dsffHidApi.createData &&
                        g_dsffHidApi.createWithData &&
@@ -1978,10 +1985,18 @@ static CFDataRef ds_ff_build_touch_hid_data(int phase, double normX, double norm
         g_dsffHidApi.bksSetDigitizerInfo(handEvent, 0, 0, 0, NULL, g_dsffTouchInitialTs, 0.0f);
     }
 
-    DSIOHIDEventRef fingerEvent = g_dsffHidApi.createFinger(
-        kCFAllocatorDefault, ts, 5, 2, fingerMask,
-        normX, normY, 0.0, isTouching ? 1.0 : 0.0, 0.0, 5.0, 5.0, 1.0, 1.0, 1.0,
-        isTouching, isTouching, 0);
+    DSIOHIDEventRef fingerEvent = NULL;
+    if (g_dsffHidApi.createFinger) {
+        fingerEvent = g_dsffHidApi.createFinger(
+            kCFAllocatorDefault, ts, 5, 2, fingerMask,
+            normX, normY, 0.0, isTouching ? 1.0 : 0.0, 0.0, 5.0, 5.0, 1.0, 1.0, 1.0,
+            isTouching, isTouching, 0);
+    } else if (g_dsffHidApi.createFingerSimple) {
+        fingerEvent = g_dsffHidApi.createFingerSimple(
+            kCFAllocatorDefault, ts, 5, 2, fingerMask,
+            normX, normY, 0.0, isTouching ? 1.0 : 0.0, 0.0,
+            isTouching, isTouching, 0);
+    }
     if (fingerEvent) {
         g_dsffHidApi.setInt(fingerEvent, kDSHIDFieldDisplayIntegrated, 1);
         g_dsffHidApi.appendEvent(handEvent, fingerEvent);
@@ -1995,14 +2010,24 @@ static CFDataRef ds_ff_build_touch_hid_data(int phase, double normX, double norm
 
 static void ds_ff_remote_send_touch(int phase, float u, float v) {
     RemoteCall *sb = g_springBoard;
-    if (!sb) return;
+    if (!sb) {
+        g_dsffTouchRouteMode.store(-2, std::memory_order_release);
+        return;
+    }
     if (phase == 1 && g_dsffAimTouchInFlight.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (!ds_ff_ensure_hid_api()) {
+        g_dsffTouchRouteMode.store(-3, std::memory_order_release);
         return;
     }
     double normX = 0.5, normY = 0.5;
     ds_ff_interface_to_portrait_norm(u, v, &normX, &normY);
     CFDataRef data = ds_ff_build_touch_hid_data(phase, normX, normY);
-    if (!data) return;
+    if (!data) {
+        g_dsffTouchRouteMode.store(-4, std::memory_order_release);
+        return;
+    }
 
     if (!g_dsffAimTouchQueue) {
         g_dsffAimTouchQueue = dispatch_queue_create("com.huami.darkpubg.aimtouch", DISPATCH_QUEUE_SERIAL);
@@ -2066,9 +2091,15 @@ static void ds_ff_remote_send_touch(int phase, float u, float v) {
                             g_dsffTouchRouteMode.store(-1, std::memory_order_release);
                         }
                         DSRemoteArbCall(proc, CFRelease, rEvent);
+                    } else {
+                        g_dsffTouchRouteMode.store(-7, std::memory_order_release);
                     }
                     DSRemoteArbCall(proc, CFRelease, rData);
+                } else {
+                    g_dsffTouchRouteMode.store(-6, std::memory_order_release);
                 }
+            } else {
+                g_dsffTouchRouteMode.store(-5, std::memory_order_release);
             }
         } else {
             g_dsffTouchRouteMode.store(-1, std::memory_order_release);
@@ -2689,7 +2720,17 @@ static void ds_ff_tick(void) {
     char mgName[16] = {};
     ds_ff_read_il2cpp_class_name(matchGame, mgName, sizeof(mgName));
     int routeMode = g_dsffTouchRouteMode.load(std::memory_order_acquire);
-    const char *routeTag = (routeMode == 3) ? "APP" : ((routeMode == 1) ? "BKS" : ((routeMode == 2) ? "HID" : ((routeMode < 0) ? "ERR" : "")));
+    const char *routeTag = "";
+    if (routeMode == 3) routeTag = "APP";
+    else if (routeMode == 1) routeTag = "BKS";
+    else if (routeMode == 2) routeTag = "HID";
+    else if (routeMode == -2) routeTag = "NSB";
+    else if (routeMode == -3) routeTag = "API";
+    else if (routeMode == -4) routeTag = "DAT";
+    else if (routeMode == -5) routeTag = "BUF";
+    else if (routeMode == -6) routeTag = "RDT";
+    else if (routeMode == -7) routeTag = "REV";
+    else if (routeMode < 0) routeTag = "ERR";
     const char *aimTag = wantAimTouch
         ? (aimTouchActive ? (burstUseHead ? "HEAD" : "BODY") : (hasTargetInFov ? "LOCK" : "ON"))
         : "OFF";
