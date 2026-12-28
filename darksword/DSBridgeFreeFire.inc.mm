@@ -208,6 +208,7 @@ static std::atomic<bool> g_dsffEspShowBots(true);
 static std::atomic<bool> g_dsffEspSkeleton(true);
 static std::atomic<bool> g_dsffEspWeapon(true);
 static std::atomic<bool> g_dsffAimTouch(false);
+static std::atomic<bool> g_dsffShowTouch(true);
 static std::atomic<bool> g_dsffNoRecoil(false);
 static std::atomic<int> g_dsffHeadRate(40);
 static std::atomic<bool> g_dsffSilentShowFov(true);
@@ -215,6 +216,10 @@ static std::atomic<float> g_dsffSilentFov(85.0f);
 static std::atomic<float> g_dsffAimSpeed(0.35f);
 static std::atomic<float> g_dsffViewportW(844.0f);
 static std::atomic<float> g_dsffViewportH(390.0f);
+static std::atomic<bool> g_dsffTouchVisActive(false);
+static std::atomic<float> g_dsffTouchVisU(0.72f);
+static std::atomic<float> g_dsffTouchVisV(0.50f);
+static std::atomic<int> g_dsffTouchRouteMode(0);
 
 static bool ds_ff_esp_enabled(void) {
     return g_dsffEspEnabled.load(std::memory_order_acquire);
@@ -242,6 +247,14 @@ static bool ds_ff_esp_weapon_enabled(void) {
 }
 static bool ds_ff_aim_touch_enabled(void) {
     return g_dsffAimTouch.load(std::memory_order_acquire);
+}
+static bool ds_ff_show_touch_enabled(void) {
+    return g_dsffShowTouch.load(std::memory_order_acquire);
+}
+static void ds_ff_copy_touch_indicator(bool *activeOut, float *uOut, float *vOut) {
+    if (activeOut) *activeOut = g_dsffTouchVisActive.load(std::memory_order_acquire);
+    if (uOut) *uOut = g_dsffTouchVisU.load(std::memory_order_acquire);
+    if (vOut) *vOut = g_dsffTouchVisV.load(std::memory_order_acquire);
 }
 static bool ds_ff_no_recoil_enabled(void) {
     return g_dsffNoRecoil.load(std::memory_order_acquire);
@@ -285,6 +298,9 @@ static void ds_ff_esp_set_weapon(bool v) {
 }
 static void ds_ff_aim_touch_set_enabled(bool v) {
     g_dsffAimTouch.store(v, std::memory_order_release);
+}
+static void ds_ff_show_touch_set_enabled(bool v) {
+    g_dsffShowTouch.store(v, std::memory_order_release);
 }
 static void ds_ff_no_recoil_set_enabled(bool v) {
     g_dsffNoRecoil.store(v, std::memory_order_release);
@@ -1833,6 +1849,7 @@ typedef CFDataRef (*DSIOHIDEventCreateDataFn)(CFAllocatorRef, DSIOHIDEventRef);
 typedef DSIOHIDEventRef (*DSIOHIDEventCreateWithDataFn)(CFAllocatorRef, CFDataRef);
 typedef DSIOHIDEventSystemClientRef (*DSIOHIDEventSystemClientCreateFn)(CFAllocatorRef);
 typedef void (*DSIOHIDEventSystemClientDispatchEventFn)(DSIOHIDEventSystemClientRef, DSIOHIDEventRef);
+typedef void (*DSBKSHIDEventSendToFocusedProcessFn)(DSIOHIDEventRef);
 
 struct DSIOHIDApi {
     bool resolved;
@@ -1846,6 +1863,7 @@ struct DSIOHIDApi {
     DSIOHIDEventCreateWithDataFn createWithData;
     DSIOHIDEventSystemClientCreateFn createClient;
     DSIOHIDEventSystemClientDispatchEventFn dispatchEvent;
+    DSBKSHIDEventSendToFocusedProcessFn bksSendFocused;
 };
 
 static DSIOHIDApi g_dsffHidApi = {};
@@ -1873,11 +1891,16 @@ static bool ds_ff_ensure_hid_api(void) {
     g_dsffHidApi.createWithData = (DSIOHIDEventCreateWithDataFn)dlsym(h, "IOHIDEventCreateWithData");
     g_dsffHidApi.createClient = (DSIOHIDEventSystemClientCreateFn)dlsym(h, "IOHIDEventSystemClientCreate");
     g_dsffHidApi.dispatchEvent = (DSIOHIDEventSystemClientDispatchEventFn)dlsym(h, "IOHIDEventSystemClientDispatchEvent");
+    void *bks = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
+    if (bks) {
+        g_dsffHidApi.bksSendFocused = (DSBKSHIDEventSendToFocusedProcessFn)dlsym(bks, "BKSHIDEventSendToFocusedProcess");
+    }
     g_dsffHidApi.ok = (g_dsffHidApi.createDigitizer && g_dsffHidApi.createFinger &&
                        g_dsffHidApi.appendEvent && g_dsffHidApi.setInt &&
                        g_dsffHidApi.setSender && g_dsffHidApi.createData &&
-                       g_dsffHidApi.createWithData && g_dsffHidApi.createClient &&
-                       g_dsffHidApi.dispatchEvent);
+                       g_dsffHidApi.createWithData &&
+                       (g_dsffHidApi.bksSendFocused ||
+                        (g_dsffHidApi.createClient && g_dsffHidApi.dispatchEvent)));
     return g_dsffHidApi.ok;
 }
 
@@ -1968,12 +1991,15 @@ static void ds_ff_remote_send_touch(int phase, float u, float v) {
     dispatch_async(g_dsffAimTouchQueue, ^{
         RemoteCall *proc = g_springBoard;
         if (proc && payload.length > 0 && payload.length <= 4096 && ds_ff_ensure_hid_api()) {
-            if (proc.pid != g_dsffSbPid || !g_dsffSbHidClient || !g_dsffSbHidBuf) {
+            if (proc.pid != g_dsffSbPid || !g_dsffSbHidBuf ||
+                (!g_dsffHidApi.bksSendFocused && !g_dsffSbHidClient)) {
                 g_dsffSbPid = proc.pid;
-                g_dsffSbHidClient = (uint64_t)DSRemoteArbCall(proc, g_dsffHidApi.createClient, 0ULL);
+                if (!g_dsffHidApi.bksSendFocused && g_dsffHidApi.createClient) {
+                    g_dsffSbHidClient = (uint64_t)DSRemoteArbCall(proc, g_dsffHidApi.createClient, 0ULL);
+                }
                 g_dsffSbHidBuf = (uint64_t)DSRemoteArbCall(proc, malloc, 4096ULL);
             }
-            if (g_dsffSbHidClient && g_dsffSbHidBuf &&
+            if (g_dsffSbHidBuf &&
                 [proc remote_write:g_dsffSbHidBuf from:payload.bytes size:(uint64_t)payload.length]) {
                 uint64_t rData = (uint64_t)DSRemoteArbCall(
                     proc, CFDataCreate, 0ULL, g_dsffSbHidBuf, (uint64_t)payload.length);
@@ -1981,12 +2007,22 @@ static void ds_ff_remote_send_touch(int phase, float u, float v) {
                     uint64_t rEvent = (uint64_t)DSRemoteArbCall(
                         proc, g_dsffHidApi.createWithData, 0ULL, rData);
                     if (rEvent) {
-                        DSRemoteArbCall(proc, g_dsffHidApi.dispatchEvent, g_dsffSbHidClient, rEvent);
+                        if (g_dsffHidApi.bksSendFocused) {
+                            DSRemoteArbCall(proc, g_dsffHidApi.bksSendFocused, rEvent);
+                            g_dsffTouchRouteMode.store(1, std::memory_order_release);
+                        } else if (g_dsffSbHidClient && g_dsffHidApi.dispatchEvent) {
+                            DSRemoteArbCall(proc, g_dsffHidApi.dispatchEvent, g_dsffSbHidClient, rEvent);
+                            g_dsffTouchRouteMode.store(2, std::memory_order_release);
+                        } else {
+                            g_dsffTouchRouteMode.store(-1, std::memory_order_release);
+                        }
                         DSRemoteArbCall(proc, CFRelease, rEvent);
                     }
                     DSRemoteArbCall(proc, CFRelease, rData);
                 }
             }
+        } else {
+            g_dsffTouchRouteMode.store(-1, std::memory_order_release);
         }
         g_dsffAimTouchInFlight.store(false, std::memory_order_release);
     });
@@ -1995,7 +2031,10 @@ static void ds_ff_remote_send_touch(int phase, float u, float v) {
 static void ds_ff_end_touch_if_needed(void) {
     if (g_dsffTouchActive) {
         g_dsffTouchActive = false;
+        g_dsffTouchVisActive.store(false, std::memory_order_release);
         ds_ff_remote_send_touch(2, g_dsffTouchU, g_dsffTouchV);
+    } else {
+        g_dsffTouchVisActive.store(false, std::memory_order_release);
     }
 }
 
@@ -2079,6 +2118,9 @@ static bool ds_ff_apply_aim_touch(float targetU, float targetV, float viewW, flo
         g_dsffTouchU = 0.72f;
         g_dsffTouchV = 0.50f;
         g_dsffTouchActive = true;
+        g_dsffTouchVisU.store(g_dsffTouchU, std::memory_order_release);
+        g_dsffTouchVisV.store(g_dsffTouchV, std::memory_order_release);
+        g_dsffTouchVisActive.store(true, std::memory_order_release);
         ds_ff_remote_send_touch(0, g_dsffTouchU, g_dsffTouchV);
         return true;
     }
@@ -2091,6 +2133,9 @@ static bool ds_ff_apply_aim_touch(float targetU, float targetV, float viewW, flo
     }
     g_dsffTouchU = nextU;
     g_dsffTouchV = nextV;
+    g_dsffTouchVisU.store(g_dsffTouchU, std::memory_order_release);
+    g_dsffTouchVisV.store(g_dsffTouchV, std::memory_order_release);
+    g_dsffTouchVisActive.store(true, std::memory_order_release);
     ds_ff_remote_send_touch(1, g_dsffTouchU, g_dsffTouchV);
     return true;
 }
@@ -2594,12 +2639,15 @@ static void ds_ff_tick(void) {
     }
     char mgName[16] = {};
     ds_ff_read_il2cpp_class_name(matchGame, mgName, sizeof(mgName));
+    int routeMode = g_dsffTouchRouteMode.load(std::memory_order_acquire);
+    const char *routeTag = (routeMode == 1) ? "BKS" : ((routeMode == 2) ? "HID" : ((routeMode < 0) ? "ERR" : ""));
     const char *aimTag = wantAimTouch
         ? (aimTouchActive ? (burstUseHead ? "HEAD" : "BODY") : (hasTargetInFov ? "LOCK" : "ON"))
         : "OFF";
-    ds_ff_set_status("PID:%u %s T:%d B:%d T:%s",
+    ds_ff_set_status("PID:%u %s T:%d B:%d T:%s%s%s",
                      g_dsffPid, mgName[0] ? mgName : "MG",
-                     totalLiveEnemies, maxSkelSegs, aimTag);
+                     totalLiveEnemies, maxSkelSegs, aimTag,
+                     routeTag[0] ? "/" : "", routeTag);
 
     os_unfair_lock_lock(&g_dsffSnapshotLock);
     g_dsffProjectedPlayerCount = nextCount;
