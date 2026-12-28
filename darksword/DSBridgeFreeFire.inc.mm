@@ -1859,8 +1859,6 @@ typedef DSIOHIDEventSystemClientRef (*DSIOHIDEventSystemClientCreateFn)(CFAlloca
 typedef void (*DSIOHIDEventSystemClientDispatchEventFn)(DSIOHIDEventSystemClientRef, DSIOHIDEventRef);
 typedef void (*DSBKSHIDEventSendToFocusedProcessFn)(DSIOHIDEventRef);
 typedef void (*DSBKSHIDEventSendToAppBundleIdPidFn)(DSIOHIDEventRef, CFStringRef, pid_t);
-typedef void (*DSBKSHIDEventSetDigitizerInfoFn)(
-    DSIOHIDEventRef, uint32_t, uint8_t, uint8_t, CFStringRef, CFTimeInterval, float);
 
 struct DSIOHIDApi {
     bool resolved;
@@ -1877,7 +1875,6 @@ struct DSIOHIDApi {
     DSIOHIDEventSystemClientDispatchEventFn dispatchEvent;
     DSBKSHIDEventSendToFocusedProcessFn bksSendFocused;
     DSBKSHIDEventSendToAppBundleIdPidFn bksSendToAppPid;
-    DSBKSHIDEventSetDigitizerInfoFn bksSetDigitizerInfo;
 };
 
 static DSIOHIDApi g_dsffHidApi = {};
@@ -1893,7 +1890,6 @@ static uint32_t g_dsffSbBundleTargetPid = 0;
 static bool g_dsffTouchActive = false;
 static float g_dsffTouchU = 0.72f;
 static float g_dsffTouchV = 0.50f;
-static CFTimeInterval g_dsffTouchInitialTs = 0.0;
 
 static bool ds_ff_ensure_hid_api(void) {
     if (g_dsffHidApi.resolved) return g_dsffHidApi.ok;
@@ -1914,7 +1910,6 @@ static bool ds_ff_ensure_hid_api(void) {
     if (bks) {
         g_dsffHidApi.bksSendFocused = (DSBKSHIDEventSendToFocusedProcessFn)dlsym(bks, "BKSHIDEventSendToFocusedProcess");
         g_dsffHidApi.bksSendToAppPid = (DSBKSHIDEventSendToAppBundleIdPidFn)dlsym(bks, "BKSHIDEventSendToApplicationWithBundleIDAndPid");
-        g_dsffHidApi.bksSetDigitizerInfo = (DSBKSHIDEventSetDigitizerInfoFn)dlsym(bks, "BKSHIDEventSetDigitizerInfo");
     }
     g_dsffHidApi.ok = (g_dsffHidApi.createDigitizer &&
                        (g_dsffHidApi.createFinger || g_dsffHidApi.createFingerSimple) &&
@@ -1961,44 +1956,31 @@ static CFDataRef ds_ff_build_touch_hid_data(int phase, double normX, double norm
         kDSHIDEventRange = 1 << 0,
         kDSHIDEventTouch = 1 << 1,
         kDSHIDEventPosition = 1 << 2,
-        kDSHIDEventIdentity = 1 << 5,
         kDSHIDFieldDisplayIntegrated = (kDSHIDTypeDigitizer << 16) + 25,
     };
 
-    if (phase == 0 || g_dsffTouchInitialTs <= 0.0) {
-        g_dsffTouchInitialTs = [[NSProcessInfo processInfo] systemUptime];
-    }
-
     Boolean isTouching = (phase != 2);
-    uint32_t handMask = (phase == 1)
-        ? kDSHIDEventPosition
-        : (kDSHIDEventRange | kDSHIDEventTouch | kDSHIDEventPosition);
     uint32_t fingerMask = (phase == 1)
         ? kDSHIDEventPosition
-        : (phase == 0
-            ? (kDSHIDEventRange | kDSHIDEventTouch | kDSHIDEventPosition | kDSHIDEventIdentity)
-            : (kDSHIDEventRange | kDSHIDEventTouch | kDSHIDEventPosition));
+        : (kDSHIDEventRange | kDSHIDEventTouch);
 
     DSIOHIDEventRef handEvent = g_dsffHidApi.createDigitizer(
         kCFAllocatorDefault, ts, kDSHIDTransducerHand, 0, 0,
-        handMask, 0, normX, normY, 0.0, 0.0, 0.0, isTouching, isTouching, 0);
+        kDSHIDEventTouch, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, isTouching, 0);
     if (!handEvent) return NULL;
     g_dsffHidApi.setInt(handEvent, kDSHIDFieldDisplayIntegrated, 1);
     g_dsffHidApi.setSender(handEvent, 0x8000000817319372ULL);
-    if (g_dsffHidApi.bksSetDigitizerInfo) {
-        g_dsffHidApi.bksSetDigitizerInfo(handEvent, 0, 0, 0, NULL, g_dsffTouchInitialTs, 0.0f);
-    }
 
     DSIOHIDEventRef fingerEvent = NULL;
     if (g_dsffHidApi.createFinger) {
         fingerEvent = g_dsffHidApi.createFinger(
-            kCFAllocatorDefault, ts, 5, 2, fingerMask,
-            normX, normY, 0.0, isTouching ? 1.0 : 0.0, 0.0, 5.0, 5.0, 1.0, 1.0, 1.0,
+            kCFAllocatorDefault, ts, 1, 2, fingerMask,
+            normX, normY, 0.0, 0.0, 0.0, 5.0, 5.0, 1.0, 1.0, 1.0,
             isTouching, isTouching, 0);
     } else if (g_dsffHidApi.createFingerSimple) {
         fingerEvent = g_dsffHidApi.createFingerSimple(
-            kCFAllocatorDefault, ts, 5, 2, fingerMask,
-            normX, normY, 0.0, isTouching ? 1.0 : 0.0, 0.0,
+            kCFAllocatorDefault, ts, 1, 2, fingerMask,
+            normX, normY, 0.0, 0.0, 0.0,
             isTouching, isTouching, 0);
     }
     if (fingerEvent) {
@@ -2086,17 +2068,13 @@ static void ds_ff_remote_send_touch(int phase, float u, float v) {
                     uint64_t rEvent = (uint64_t)DSRemoteArbCall(
                         proc, g_dsffHidApi.createWithData, 0ULL, rData);
                     if (rEvent) {
-                        if (g_dsffHidApi.bksSetDigitizerInfo) {
-                            DSRemoteArbCall(proc, g_dsffHidApi.bksSetDigitizerInfo,
-                                            rEvent, 0ULL, 0ULL, 0ULL, 0ULL);
-                        }
-                        if (g_dsffHidApi.bksSendToAppPid && g_dsffSbBundleIdStr && targetPid > 0) {
+                        if (g_dsffHidApi.bksSendFocused) {
+                            DSRemoteArbCall(proc, g_dsffHidApi.bksSendFocused, rEvent);
+                            g_dsffTouchRouteMode.store(1, std::memory_order_release);
+                        } else if (g_dsffHidApi.bksSendToAppPid && g_dsffSbBundleIdStr && targetPid > 0) {
                             DSRemoteArbCall(proc, g_dsffHidApi.bksSendToAppPid,
                                             rEvent, g_dsffSbBundleIdStr, (uint64_t)targetPid);
                             g_dsffTouchRouteMode.store(3, std::memory_order_release);
-                        } else if (g_dsffHidApi.bksSendFocused) {
-                            DSRemoteArbCall(proc, g_dsffHidApi.bksSendFocused, rEvent);
-                            g_dsffTouchRouteMode.store(1, std::memory_order_release);
                         } else if (g_dsffSbHidClient && g_dsffHidApi.dispatchEvent) {
                             DSRemoteArbCall(proc, g_dsffHidApi.dispatchEvent, g_dsffSbHidClient, rEvent);
                             g_dsffTouchRouteMode.store(2, std::memory_order_release);
