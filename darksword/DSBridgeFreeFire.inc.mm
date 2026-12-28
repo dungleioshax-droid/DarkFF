@@ -5,6 +5,7 @@
 
 extern "C" int proc_regionfilename(pid_t pid, uint64_t address,
                                     void *buffer, uint32_t buffersize);
+extern "C" int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 
 static const char * const kDSFFTargetProcessNames[] = {
     "freefireth",
@@ -1850,6 +1851,7 @@ typedef DSIOHIDEventRef (*DSIOHIDEventCreateWithDataFn)(CFAllocatorRef, CFDataRe
 typedef DSIOHIDEventSystemClientRef (*DSIOHIDEventSystemClientCreateFn)(CFAllocatorRef);
 typedef void (*DSIOHIDEventSystemClientDispatchEventFn)(DSIOHIDEventSystemClientRef, DSIOHIDEventRef);
 typedef void (*DSBKSHIDEventSendToFocusedProcessFn)(DSIOHIDEventRef);
+typedef void (*DSBKSHIDEventSendToAppBundleIdPidFn)(DSIOHIDEventRef, CFStringRef, pid_t);
 typedef void (*DSBKSHIDEventSetDigitizerInfoFn)(
     DSIOHIDEventRef, uint32_t, uint8_t, uint8_t, CFStringRef, CFTimeInterval, float);
 
@@ -1866,6 +1868,7 @@ struct DSIOHIDApi {
     DSIOHIDEventSystemClientCreateFn createClient;
     DSIOHIDEventSystemClientDispatchEventFn dispatchEvent;
     DSBKSHIDEventSendToFocusedProcessFn bksSendFocused;
+    DSBKSHIDEventSendToAppBundleIdPidFn bksSendToAppPid;
     DSBKSHIDEventSetDigitizerInfoFn bksSetDigitizerInfo;
 };
 
@@ -1875,6 +1878,8 @@ static std::atomic<bool> g_dsffAimTouchInFlight(false);
 static pid_t g_dsffSbPid = 0;
 static uint64_t g_dsffSbHidClient = 0;
 static uint64_t g_dsffSbHidBuf = 0;
+static uint64_t g_dsffSbBundleIdStr = 0;
+static uint32_t g_dsffSbBundleTargetPid = 0;
 
 static bool g_dsffTouchActive = false;
 static float g_dsffTouchU = 0.72f;
@@ -1898,13 +1903,14 @@ static bool ds_ff_ensure_hid_api(void) {
     void *bks = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
     if (bks) {
         g_dsffHidApi.bksSendFocused = (DSBKSHIDEventSendToFocusedProcessFn)dlsym(bks, "BKSHIDEventSendToFocusedProcess");
+        g_dsffHidApi.bksSendToAppPid = (DSBKSHIDEventSendToAppBundleIdPidFn)dlsym(bks, "BKSHIDEventSendToApplicationWithBundleIDAndPid");
         g_dsffHidApi.bksSetDigitizerInfo = (DSBKSHIDEventSetDigitizerInfoFn)dlsym(bks, "BKSHIDEventSetDigitizerInfo");
     }
     g_dsffHidApi.ok = (g_dsffHidApi.createDigitizer && g_dsffHidApi.createFinger &&
                        g_dsffHidApi.appendEvent && g_dsffHidApi.setInt &&
                        g_dsffHidApi.setSender && g_dsffHidApi.createData &&
                        g_dsffHidApi.createWithData &&
-                       (g_dsffHidApi.bksSendFocused ||
+                       (g_dsffHidApi.bksSendToAppPid || g_dsffHidApi.bksSendFocused ||
                         (g_dsffHidApi.createClient && g_dsffHidApi.dispatchEvent)));
     return g_dsffHidApi.ok;
 }
@@ -2006,16 +2012,33 @@ static void ds_ff_remote_send_touch(int phase, float u, float v) {
                                      length:(NSUInteger)CFDataGetLength(data)];
     CFRelease(data);
 
+    uint32_t targetPid = g_dsffPid;
+    NSString *targetBundleId = @"com.dts.freefireth";
+    if (targetPid > 0) {
+        char pathBuf[1024] = {};
+        if (proc_pidpath((int)targetPid, pathBuf, sizeof(pathBuf)) > 0 &&
+            (strstr(pathBuf, "FreeFireMAX") != NULL || strstr(pathBuf, "freefiremax") != NULL)) {
+            targetBundleId = @"com.dts.freefiremax";
+        }
+    }
+
     dispatch_async(g_dsffAimTouchQueue, ^{
         RemoteCall *proc = g_springBoard;
         if (proc && payload.length > 0 && payload.length <= 4096 && ds_ff_ensure_hid_api()) {
             if (proc.pid != g_dsffSbPid || !g_dsffSbHidBuf ||
-                (!g_dsffHidApi.bksSendFocused && !g_dsffSbHidClient)) {
+                (!g_dsffHidApi.bksSendToAppPid && !g_dsffHidApi.bksSendFocused && !g_dsffSbHidClient)) {
                 g_dsffSbPid = proc.pid;
-                if (!g_dsffHidApi.bksSendFocused && g_dsffHidApi.createClient) {
+                g_dsffSbBundleIdStr = 0;
+                g_dsffSbBundleTargetPid = 0;
+                if (!g_dsffHidApi.bksSendToAppPid && !g_dsffHidApi.bksSendFocused && g_dsffHidApi.createClient) {
                     g_dsffSbHidClient = (uint64_t)DSRemoteArbCall(proc, g_dsffHidApi.createClient, 0ULL);
                 }
                 g_dsffSbHidBuf = (uint64_t)DSRemoteArbCall(proc, malloc, 4096ULL);
+            }
+            if (g_dsffHidApi.bksSendToAppPid && targetPid > 0 &&
+                (!g_dsffSbBundleIdStr || g_dsffSbBundleTargetPid != targetPid)) {
+                g_dsffSbBundleTargetPid = targetPid;
+                g_dsffSbBundleIdStr = ds_remote_create_string(proc, targetBundleId);
             }
             if (g_dsffSbHidBuf &&
                 [proc remote_write:g_dsffSbHidBuf from:payload.bytes size:(uint64_t)payload.length]) {
@@ -2025,7 +2048,15 @@ static void ds_ff_remote_send_touch(int phase, float u, float v) {
                     uint64_t rEvent = (uint64_t)DSRemoteArbCall(
                         proc, g_dsffHidApi.createWithData, 0ULL, rData);
                     if (rEvent) {
-                        if (g_dsffHidApi.bksSendFocused) {
+                        if (g_dsffHidApi.bksSetDigitizerInfo) {
+                            DSRemoteArbCall(proc, g_dsffHidApi.bksSetDigitizerInfo,
+                                            rEvent, 0ULL, 0ULL, 0ULL, 0ULL);
+                        }
+                        if (g_dsffHidApi.bksSendToAppPid && g_dsffSbBundleIdStr && targetPid > 0) {
+                            DSRemoteArbCall(proc, g_dsffHidApi.bksSendToAppPid,
+                                            rEvent, g_dsffSbBundleIdStr, (uint64_t)targetPid);
+                            g_dsffTouchRouteMode.store(3, std::memory_order_release);
+                        } else if (g_dsffHidApi.bksSendFocused) {
                             DSRemoteArbCall(proc, g_dsffHidApi.bksSendFocused, rEvent);
                             g_dsffTouchRouteMode.store(1, std::memory_order_release);
                         } else if (g_dsffSbHidClient && g_dsffHidApi.dispatchEvent) {
@@ -2658,7 +2689,7 @@ static void ds_ff_tick(void) {
     char mgName[16] = {};
     ds_ff_read_il2cpp_class_name(matchGame, mgName, sizeof(mgName));
     int routeMode = g_dsffTouchRouteMode.load(std::memory_order_acquire);
-    const char *routeTag = (routeMode == 1) ? "BKS" : ((routeMode == 2) ? "HID" : ((routeMode < 0) ? "ERR" : ""));
+    const char *routeTag = (routeMode == 3) ? "APP" : ((routeMode == 1) ? "BKS" : ((routeMode == 2) ? "HID" : ((routeMode < 0) ? "ERR" : "")));
     const char *aimTag = wantAimTouch
         ? (aimTouchActive ? (burstUseHead ? "HEAD" : "BODY") : (hasTargetInFov ? "LOCK" : "ON"))
         : "OFF";
