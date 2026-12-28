@@ -395,7 +395,10 @@ static void ds_ff_stop_proc_watcher(void) {
 
 static void ds_ff_reset_recoil_cache(void);
 
+static void ds_ff_teardown_aim_touch(void);
+
 static void ds_ff_detach(bool targetAlive) {
+    ds_ff_teardown_aim_touch();
     ds_ff_reset_recoil_cache();
     ds_ff_stop_proc_watcher();
     ds_ff_clear_published();
@@ -1880,6 +1883,7 @@ struct DSIOHIDApi {
 static DSIOHIDApi g_dsffHidApi = {};
 static dispatch_queue_t g_dsffAimTouchQueue = nil;
 static std::atomic<bool> g_dsffAimTouchInFlight(false);
+static RemoteCall *g_dsffAimSpringBoard = nil;
 static pid_t g_dsffSbPid = 0;
 static uint64_t g_dsffSbHidClient = 0;
 static uint64_t g_dsffSbHidBuf = 0;
@@ -2009,11 +2013,6 @@ static CFDataRef ds_ff_build_touch_hid_data(int phase, double normX, double norm
 }
 
 static void ds_ff_remote_send_touch(int phase, float u, float v) {
-    RemoteCall *sb = g_springBoard;
-    if (!sb) {
-        g_dsffTouchRouteMode.store(-2, std::memory_order_release);
-        return;
-    }
     if (phase == 1 && g_dsffAimTouchInFlight.load(std::memory_order_acquire)) {
         return;
     }
@@ -2048,8 +2047,22 @@ static void ds_ff_remote_send_touch(int phase, float u, float v) {
     }
 
     dispatch_async(g_dsffAimTouchQueue, ^{
-        RemoteCall *proc = g_springBoard;
-        if (proc && payload.length > 0 && payload.length <= 4096 && ds_ff_ensure_hid_api()) {
+        RemoteCall *proc = g_springBoard ?: g_dsffAimSpringBoard;
+        if (!proc) {
+            @try {
+                g_dsffAimSpringBoard = [[RemoteCall alloc] initWithProcess:@"SpringBoard" useMigFilterBypass:NO];
+                proc = g_dsffAimSpringBoard;
+            } @catch (__unused NSException *exception) {
+                g_dsffAimSpringBoard = nil;
+                proc = nil;
+            }
+        }
+        if (!proc) {
+            g_dsffTouchRouteMode.store(-2, std::memory_order_release);
+            g_dsffAimTouchInFlight.store(false, std::memory_order_release);
+            return;
+        }
+        if (payload.length > 0 && payload.length <= 4096 && ds_ff_ensure_hid_api()) {
             if (proc.pid != g_dsffSbPid || !g_dsffSbHidBuf ||
                 (!g_dsffHidApi.bksSendToAppPid && !g_dsffHidApi.bksSendFocused && !g_dsffSbHidClient)) {
                 g_dsffSbPid = proc.pid;
@@ -2115,6 +2128,28 @@ static void ds_ff_end_touch_if_needed(void) {
         ds_ff_remote_send_touch(2, g_dsffTouchU, g_dsffTouchV);
     } else {
         g_dsffTouchVisActive.store(false, std::memory_order_release);
+    }
+}
+
+static void ds_ff_teardown_aim_touch(void) {
+    g_dsffTouchActive = false;
+    g_dsffTouchVisActive.store(false, std::memory_order_release);
+    if (g_dsffAimTouchQueue) {
+        dispatch_async(g_dsffAimTouchQueue, ^{
+            RemoteCall *proc = g_dsffAimSpringBoard;
+            g_dsffAimSpringBoard = nil;
+            g_dsffSbPid = 0;
+            g_dsffSbHidClient = 0;
+            g_dsffSbHidBuf = 0;
+            g_dsffSbBundleIdStr = 0;
+            g_dsffSbBundleTargetPid = 0;
+            if (proc) {
+                @try {
+                    [proc destroyRemoteCall];
+                } @catch (__unused NSException *exception) {
+                }
+            }
+        });
     }
 }
 
