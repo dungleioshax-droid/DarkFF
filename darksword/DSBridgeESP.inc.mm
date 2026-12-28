@@ -699,7 +699,7 @@ static bool ds_ff_esp_name_dist_enabled(void);
 static bool ds_ff_esp_show_bots_enabled(void);
 static bool ds_ff_esp_skeleton_enabled(void);
 static bool ds_ff_esp_weapon_enabled(void);
-static bool ds_ff_aimbot_enabled(void);
+static bool ds_ff_aim_touch_enabled(void);
 static bool ds_ff_no_recoil_enabled(void);
 static int ds_ff_head_rate(void);
 static bool ds_ff_silent_show_fov_enabled(void);
@@ -713,7 +713,7 @@ static void ds_ff_esp_set_name_dist(bool v);
 static void ds_ff_esp_set_show_bots(bool v);
 static void ds_ff_esp_set_skeleton(bool v);
 static void ds_ff_esp_set_weapon(bool v);
-static void ds_ff_aimbot_set_enabled(bool v);
+static void ds_ff_aim_touch_set_enabled(bool v);
 static void ds_ff_no_recoil_set_enabled(bool v);
 static void ds_ff_head_rate_set(int percent);
 static void ds_ff_silent_show_fov_set_enabled(bool v);
@@ -730,7 +730,7 @@ static NSString * const kDSFFEspNameDistKey = @"ff_esp_name_dist";
 static NSString * const kDSFFEspShowBotsKey = @"ff_esp_show_bots";
 static NSString * const kDSFFEspSkeletonKey = @"ff_esp_skeleton";
 static NSString * const kDSFFEspWeaponKey = @"ff_esp_weapon";
-static NSString * const kDSFFAimbotKey = @"ff_aimbot";
+static NSString * const kDSFFAimTouchKey = @"ff_aim_touch";
 static NSString * const kDSFFNoRecoilKey = @"ff_no_recoil";
 static NSString * const kDSFFHeadRateKey = @"ff_head_rate";
 static NSString * const kDSFFAimSpeedKey = @"ff_aim_speed";
@@ -1105,7 +1105,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     DSGlassButton *_quickStreamerButton;
     DSGlassButton *_closeButton;
 
-    // Page Viewport (3 pages: 0 = ESP, 1 = Aimbot, 2 = System)
+    // Page Viewport (3 pages: 0 = ESP, 1 = Aim Touch, 2 = Setting)
     UIView *_pageViewport;
     NSArray<UIView *> *_pages;
     NSInteger _activeTab;
@@ -1139,11 +1139,11 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     DSGlassSwitch *_weaponSwitch;
     DSGlassSwitch *_botsSwitch;
 
-    // ---- Page 1: Aimbot ----
+    // ---- Page 1: Aim Touch ----
     DSCrystalCardView *_aimLeftCard;
     DSCrystalCardView *_aimRightCard;
-    UILabel *_aimbotLabel;
-    DSGlassSwitch *_aimbotSwitch;
+    UILabel *_aimTouchLabel;
+    DSGlassSwitch *_aimTouchSwitch;
     UIView *_aimRowDivider;
     UILabel *_showFovLabel;
     DSGlassSwitch *_showFovSwitch;
@@ -1402,15 +1402,15 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     }
     _espRightDividers = rDivs;
 
-    // ======== Page 1: Aimbot ========
+    // ======== Page 1: Aim Touch ========
     UIView *p1 = _pages[1];
-    _aimLeftCard = [[DSCrystalCardView alloc] initWithTitle:@"Controls" symbol:@"scope"];
+    _aimLeftCard = [[DSCrystalCardView alloc] initWithTitle:@"Controls" symbol:@"hand.tap.fill"];
     [p1 addSubview:_aimLeftCard];
     _aimRightCard = [[DSCrystalCardView alloc] initWithTitle:@"Tuning" symbol:@"slider.horizontal.3"];
     [p1 addSubview:_aimRightCard];
 
-    _aimbotLabel = [self dsMakeRowLabel:@"Enable Aimbot" inView:_aimLeftCard];
-    _aimbotSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_aimLeftCard];
+    _aimTouchLabel = [self dsMakeRowLabel:@"Aim Touch" inView:_aimLeftCard];
+    _aimTouchSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_aimLeftCard];
     _aimRowDivider = [self dsMakeDividerInView:_aimLeftCard];
     _showFovLabel = [self dsMakeRowLabel:@"Show FOV" inView:_aimLeftCard];
     _showFovSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_aimLeftCard];
@@ -1540,8 +1540,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [_dockLens.layer addSublayer:_dockLensGradient];
     [_bottomDock addSubview:_dockLens];
 
-    NSArray<NSString *> *tabNames = @[@" ESP", @" Aimbot", @" Setting"];
-    NSArray<NSString *> *tabIcons = @[@"eye.fill", @"scope", @"gearshape.fill"];
+    NSArray<NSString *> *tabNames = @[@" ESP", @" Aim Touch", @" Setting"];
+    NSArray<NSString *> *tabIcons = @[@"eye.fill", @"hand.tap.fill", @"gearshape.fill"];
     NSMutableArray<DSGlassButton *> *dBtns = [NSMutableArray arrayWithCapacity:3];
     for (NSUInteger i = 0; i < 3; i++) {
         DSGlassButton *b = [DSGlassButton buttonWithType:UIButtonTypeCustom];
@@ -1608,7 +1608,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _botsSwitch.on = loadBoolDefault(kDSFFEspShowBotsKey, YES);
     _skeletonSwitch.on = loadBoolDefault(kDSFFEspSkeletonKey, YES);
     _weaponSwitch.on = loadBoolDefault(kDSFFEspWeaponKey, YES);
-    _aimbotSwitch.on = loadBoolDefault(kDSFFAimbotKey, NO);
+    _aimTouchSwitch.on = loadBoolDefault(kDSFFAimTouchKey, NO);
     _showFovSwitch.on = loadBoolDefault(kDSFFSilentShowFovKey, YES);
     _noRecoilSwitch.on = loadBoolDefault(kDSFFNoRecoilKey, NO);
     _streamerSwitch.on = loadBoolDefault(kDSFFStreamerModeKey, NO);
@@ -1728,7 +1728,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         NSArray<DSGlassSwitch *> *switches = @[
             self->_espSwitch, self->_boxSwitch, self->_lineSwitch, self->_skeletonSwitch,
             self->_healthSwitch, self->_nameDistSwitch, self->_weaponSwitch, self->_botsSwitch,
-            self->_aimbotSwitch, self->_showFovSwitch, self->_noRecoilSwitch
+            self->_aimTouchSwitch, self->_showFovSwitch, self->_noRecoilSwitch
         ];
         for (DSGlassSwitch *sw in switches) {
             sw.onTintColor = accent;
@@ -1873,7 +1873,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_ff_esp_set_skeleton(_skeletonSwitch.on);
     ds_ff_esp_set_weapon(_weaponSwitch.on);
     int headRateInt = (int)lroundf(_headRateSlider.value);
-    ds_ff_aimbot_set_enabled(_aimbotSwitch.on);
+    ds_ff_aim_touch_set_enabled(_aimTouchSwitch.on);
     ds_ff_no_recoil_set_enabled(_noRecoilSwitch.on);
     ds_ff_head_rate_set(headRateInt);
     ds_ff_silent_show_fov_set_enabled(_showFovSwitch.on);
@@ -1895,7 +1895,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [defaults setBool:_botsSwitch.on forKey:kDSFFEspShowBotsKey];
     [defaults setBool:_skeletonSwitch.on forKey:kDSFFEspSkeletonKey];
     [defaults setBool:_weaponSwitch.on forKey:kDSFFEspWeaponKey];
-    [defaults setBool:_aimbotSwitch.on forKey:kDSFFAimbotKey];
+    [defaults setBool:_aimTouchSwitch.on forKey:kDSFFAimTouchKey];
     [defaults setBool:_noRecoilSwitch.on forKey:kDSFFNoRecoilKey];
     [defaults setBool:_showFovSwitch.on forKey:kDSFFSilentShowFovKey];
     [defaults setBool:_streamerSwitch.on forKey:kDSFFStreamerModeKey];
@@ -2010,8 +2010,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         _aimRightCard.frame = CGRectMake(leftW + gap, 0.0, rightW, vh);
 
         CGFloat rH = 36.0;
-        _aimbotLabel.frame = CGRectMake(12.0, 30.0, MAX(20.0, leftW - 70.0), rH);
-        _aimbotSwitch.frame = CGRectMake(leftW - 56.0, 30.0 + (rH - 24.0) * 0.5, 44.0, 24.0);
+        _aimTouchLabel.frame = CGRectMake(12.0, 30.0, MAX(20.0, leftW - 70.0), rH);
+        _aimTouchSwitch.frame = CGRectMake(leftW - 56.0, 30.0 + (rH - 24.0) * 0.5, 44.0, 24.0);
         _aimRowDivider.frame = CGRectMake(12.0, 66.0, MAX(0.0, leftW - 24.0), 0.5);
         _showFovLabel.frame = CGRectMake(12.0, 67.0, MAX(20.0, leftW - 70.0), rH);
         _showFovSwitch.frame = CGRectMake(leftW - 56.0, 67.0 + (rH - 24.0) * 0.5, 44.0, 24.0);
@@ -2124,7 +2124,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     CGFloat dockW = panelW - 28.0;
     CGFloat dockY = headerH + 2.0;
     _bottomDock.frame = CGRectMake(14.0, dockY, dockW, dockH);
-    CGFloat segW = dockW / 3.0;
+    CGFloat segW = dockW / MAX(1.0, (CGFloat)_dockButtons.count);
     for (NSUInteger i = 0; i < _dockButtons.count; i++) {
         _dockButtons[i].frame = CGRectMake((CGFloat)i * segW, 0.0, segW, dockH);
     }
@@ -2200,7 +2200,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [_botsSwitch setOn:YES animated:YES];
     [_skeletonSwitch setOn:YES animated:YES];
     [_weaponSwitch setOn:YES animated:YES];
-    [_aimbotSwitch setOn:NO animated:YES];
+    [_aimTouchSwitch setOn:NO animated:YES];
     [_showFovSwitch setOn:YES animated:YES];
     [_noRecoilSwitch setOn:NO animated:YES];
     [_streamerSwitch setOn:NO animated:YES];
@@ -2577,9 +2577,9 @@ static void ds_hosted_apply_ff(void) {
     }
     ds_ff_set_viewport_size((float)width, (float)height);
 
-    // Draw Aim FOV circle independently of ESP Master / enemy count.
+    // Draw Aim Touch FOV circle independently of ESP Master / enemy count.
     if (g_ffFovCircleLayer) {
-        if (ds_ff_aimbot_enabled() && ds_ff_silent_show_fov_enabled()) {
+        if (ds_ff_aim_touch_enabled() && ds_ff_silent_show_fov_enabled()) {
             CGFloat radius = (CGFloat)ds_ff_silent_fov();
             CGRect fovRect = CGRectMake(width * 0.5 - radius,
                                         height * 0.5 - radius,
