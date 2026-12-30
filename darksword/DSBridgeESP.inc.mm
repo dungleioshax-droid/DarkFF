@@ -699,14 +699,7 @@ static bool ds_ff_esp_name_dist_enabled(void);
 static bool ds_ff_esp_show_bots_enabled(void);
 static bool ds_ff_esp_skeleton_enabled(void);
 static bool ds_ff_esp_weapon_enabled(void);
-static bool ds_ff_aim_touch_enabled(void);
-static bool ds_ff_show_touch_enabled(void);
-static void ds_ff_copy_touch_indicator(bool *activeOut, float *uOut, float *vOut);
 static bool ds_ff_no_recoil_enabled(void);
-static int ds_ff_head_rate(void);
-static bool ds_ff_silent_show_fov_enabled(void);
-static float ds_ff_silent_fov(void);
-static float ds_ff_aim_speed(void);
 static void ds_ff_esp_set_enabled(bool v);
 static void ds_ff_esp_set_box(bool v);
 static void ds_ff_esp_set_line(bool v);
@@ -715,14 +708,7 @@ static void ds_ff_esp_set_name_dist(bool v);
 static void ds_ff_esp_set_show_bots(bool v);
 static void ds_ff_esp_set_skeleton(bool v);
 static void ds_ff_esp_set_weapon(bool v);
-static void ds_ff_aim_touch_set_enabled(bool v);
-static void ds_ff_show_touch_set_enabled(bool v);
 static void ds_ff_no_recoil_set_enabled(bool v);
-static void ds_ff_head_rate_set(int percent);
-static void ds_ff_silent_show_fov_set_enabled(bool v);
-static void ds_ff_silent_set_fov(float radiusPt);
-static void ds_ff_aim_speed_set(float speed);
-static void ds_ff_set_viewport_size(float width, float height);
 static void ds_ff_copy_status(char *outBuf, size_t outCap);
 
 static NSString * const kDSFFEspEnabledKey = @"ff_esp_enabled";
@@ -733,13 +719,7 @@ static NSString * const kDSFFEspNameDistKey = @"ff_esp_name_dist";
 static NSString * const kDSFFEspShowBotsKey = @"ff_esp_show_bots";
 static NSString * const kDSFFEspSkeletonKey = @"ff_esp_skeleton";
 static NSString * const kDSFFEspWeaponKey = @"ff_esp_weapon";
-static NSString * const kDSFFAimTouchKey = @"ff_aim_touch";
-static NSString * const kDSFFShowTouchKey = @"ff_show_touch";
 static NSString * const kDSFFNoRecoilKey = @"ff_no_recoil";
-static NSString * const kDSFFHeadRateKey = @"ff_head_rate";
-static NSString * const kDSFFAimSpeedKey = @"ff_aim_speed";
-static NSString * const kDSFFSilentShowFovKey = @"ff_silent_show_fov";
-static NSString * const kDSFFSilentFovKey = @"ff_silent_fov";
 static NSString * const kDSFFMenuAnchorXKey = @"ff_menu_anchor_x";
 static NSString * const kDSFFMenuAnchorYKey = @"ff_menu_anchor_y";
 static NSString * const kDSFFMenuPanelXKey = @"ff_menu_panel_x";
@@ -1109,7 +1089,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     DSGlassButton *_quickStreamerButton;
     DSGlassButton *_closeButton;
 
-    // Page Viewport (3 pages: 0 = ESP, 1 = Aim Touch, 2 = Setting)
+    // Page Viewport (2 pages: 0 = ESP, 1 = Setting)
     UIView *_pageViewport;
     NSArray<UIView *> *_pages;
     NSInteger _activeTab;
@@ -1143,37 +1123,15 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     DSGlassSwitch *_weaponSwitch;
     DSGlassSwitch *_botsSwitch;
 
-    // ---- Page 1: Aim Touch ----
-    DSCrystalCardView *_aimLeftCard;
-    DSCrystalCardView *_aimRightCard;
-    UILabel *_aimTouchLabel;
-    DSGlassSwitch *_aimTouchSwitch;
-    UIView *_aimRowDivider;
-    UILabel *_showFovLabel;
-    DSGlassSwitch *_showFovSwitch;
-    UIView *_aimRowDivider2;
-    UILabel *_showTouchLabel;
-    DSGlassSwitch *_showTouchSwitch;
-    UIView *_aimRowDivider3;
-    UILabel *_noRecoilLabel;
-    DSGlassSwitch *_noRecoilSwitch;
-
-    UILabel *_speedTitleLabel;
-    UILabel *_speedValueLabel;
-    DSGlassSlider *_speedSlider;
-    UILabel *_fovTitleLabel;
-    UILabel *_fovValueLabel;
-    DSGlassSlider *_fovSlider;
-    UILabel *_headTitleLabel;
-    UILabel *_headValueLabel;
-    DSGlassSlider *_headRateSlider;
-
-    // ---- Page 2: Setting (Streamer Mode + Reset + Menu Color Theme Picker) ----
+    // ---- Page 1: Setting (No Recoil + Streamer Mode + Reset + Menu Color Theme Picker) ----
     DSCrystalCardView *_sysLeftCard;
     DSCrystalCardView *_sysRightCard;
+    UILabel *_noRecoilLabel;
+    DSGlassSwitch *_noRecoilSwitch;
+    UIView *_sysDivider;
     UILabel *_streamerLabel;
     DSGlassSwitch *_streamerSwitch;
-    UIView *_sysDivider;
+    UIView *_sysDivider2;
     UILabel *_streamerHintLabel;
     DSGlassButton *_resetButton;
     NSArray<DSGlassButton *> *_themeButtons;
@@ -1359,8 +1317,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _pageViewport.clipsToBounds = YES;
     [_panelGlassView addSubview:_pageViewport];
 
-    NSMutableArray<UIView *> *pages = [NSMutableArray arrayWithCapacity:3];
-    for (NSInteger i = 0; i < 3; i++) {
+    NSMutableArray<UIView *> *pages = [NSMutableArray arrayWithCapacity:2];
+    for (NSInteger i = 0; i < 2; i++) {
         UIView *p = [[UIView alloc] initWithFrame:CGRectZero];
         p.backgroundColor = UIColor.clearColor;
         p.hidden = (i != 0);
@@ -1409,69 +1367,21 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     }
     _espRightDividers = rDivs;
 
-    // ======== Page 1: Aim Touch ========
+    // ======== Page 1: Setting (No Recoil + Privacy + Menu Color Themes) ========
     UIView *p1 = _pages[1];
-    _aimLeftCard = [[DSCrystalCardView alloc] initWithTitle:@"Controls" symbol:@"hand.tap.fill"];
-    [p1 addSubview:_aimLeftCard];
-    _aimRightCard = [[DSCrystalCardView alloc] initWithTitle:@"Tuning" symbol:@"slider.horizontal.3"];
-    [p1 addSubview:_aimRightCard];
-
-    _aimTouchLabel = [self dsMakeRowLabel:@"Aim Touch" inView:_aimLeftCard];
-    _aimTouchSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_aimLeftCard];
-    _aimRowDivider = [self dsMakeDividerInView:_aimLeftCard];
-    _showFovLabel = [self dsMakeRowLabel:@"Show FOV" inView:_aimLeftCard];
-    _showFovSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_aimLeftCard];
-    _aimRowDivider2 = [self dsMakeDividerInView:_aimLeftCard];
-    _showTouchLabel = [self dsMakeRowLabel:@"Show Touch" inView:_aimLeftCard];
-    _showTouchSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_aimLeftCard];
-    _aimRowDivider3 = [self dsMakeDividerInView:_aimLeftCard];
-    _noRecoilLabel = [self dsMakeRowLabel:@"No Recoil" inView:_aimLeftCard];
-    _noRecoilSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_aimLeftCard];
-
-    _speedTitleLabel = [self dsMakeRowLabel:@"Aim Speed" inView:_aimRightCard];
-    _speedValueLabel = [self dsMakeRowLabel:@"35%" inView:_aimRightCard];
-    _speedValueLabel.textAlignment = NSTextAlignmentRight;
-    _speedValueLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.5 weight:UIFontWeightSemibold];
-    _speedSlider = [[DSGlassSlider alloc] initWithFrame:CGRectZero];
-    _speedSlider.minimumValue = 0.15f;
-    _speedSlider.maximumValue = 1.00f;
-    _speedSlider.value = 0.35f;
-    [_speedSlider addTarget:self action:@selector(dsSliderChanged:) forControlEvents:UIControlEventValueChanged];
-    [_aimRightCard addSubview:_speedSlider];
-
-    _fovTitleLabel = [self dsMakeRowLabel:@"FOV Circle" inView:_aimRightCard];
-    _fovValueLabel = [self dsMakeRowLabel:@"85" inView:_aimRightCard];
-    _fovValueLabel.textAlignment = NSTextAlignmentRight;
-    _fovValueLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.5 weight:UIFontWeightSemibold];
-    _fovSlider = [[DSGlassSlider alloc] initWithFrame:CGRectZero];
-    _fovSlider.minimumValue = 40.0f;
-    _fovSlider.maximumValue = 280.0f;
-    _fovSlider.value = 85.0f;
-    [_fovSlider addTarget:self action:@selector(dsSliderChanged:) forControlEvents:UIControlEventValueChanged];
-    [_aimRightCard addSubview:_fovSlider];
-
-    _headTitleLabel = [self dsMakeRowLabel:@"Head Rate" inView:_aimRightCard];
-    _headValueLabel = [self dsMakeRowLabel:@"40%" inView:_aimRightCard];
-    _headValueLabel.textAlignment = NSTextAlignmentRight;
-    _headValueLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.5 weight:UIFontWeightSemibold];
-    _headRateSlider = [[DSGlassSlider alloc] initWithFrame:CGRectZero];
-    _headRateSlider.minimumValue = 0.0f;
-    _headRateSlider.maximumValue = 100.0f;
-    _headRateSlider.value = 40.0f;
-    [_headRateSlider addTarget:self action:@selector(dsSliderChanged:) forControlEvents:UIControlEventValueChanged];
-    [_aimRightCard addSubview:_headRateSlider];
-
-    // ======== Page 2: Setting (Privacy + Menu Color Themes) ========
-    UIView *p2 = _pages[2];
     _sysLeftCard = [[DSCrystalCardView alloc] initWithTitle:@"Settings" symbol:@"gearshape.fill"];
-    [p2 addSubview:_sysLeftCard];
+    [p1 addSubview:_sysLeftCard];
     _sysRightCard = [[DSCrystalCardView alloc] initWithTitle:@"Menu Color" symbol:@"paintpalette.fill"];
-    [p2 addSubview:_sysRightCard];
+    [p1 addSubview:_sysRightCard];
+
+    _noRecoilLabel = [self dsMakeRowLabel:@"No Recoil" inView:_sysLeftCard];
+    _noRecoilSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_sysLeftCard];
+    _sysDivider = [self dsMakeDividerInView:_sysLeftCard];
 
     _streamerLabel = [self dsMakeRowLabel:@"Streamer Mode" inView:_sysLeftCard];
     _streamerSwitch = [self dsMakeRowSwitch:@selector(dsSettingChanged:) inView:_sysLeftCard];
     _streamerSwitch.onTintColor = [UIColor colorWithRed:1.0 green:0.72 blue:0.18 alpha:0.95];
-    _sysDivider = [self dsMakeDividerInView:_sysLeftCard];
+    _sysDivider2 = [self dsMakeDividerInView:_sysLeftCard];
 
     _streamerHintLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _streamerHintLabel.text = @"Hide overlay & menu during screen recording or screenshots.";
@@ -1550,10 +1460,10 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [_dockLens.layer addSublayer:_dockLensGradient];
     [_bottomDock addSubview:_dockLens];
 
-    NSArray<NSString *> *tabNames = @[@" ESP", @" Aim Touch", @" Setting"];
-    NSArray<NSString *> *tabIcons = @[@"eye.fill", @"hand.tap.fill", @"gearshape.fill"];
-    NSMutableArray<DSGlassButton *> *dBtns = [NSMutableArray arrayWithCapacity:3];
-    for (NSUInteger i = 0; i < 3; i++) {
+    NSArray<NSString *> *tabNames = @[@" ESP", @" Setting"];
+    NSArray<NSString *> *tabIcons = @[@"eye.fill", @"gearshape.fill"];
+    NSMutableArray<DSGlassButton *> *dBtns = [NSMutableArray arrayWithCapacity:2];
+    for (NSUInteger i = 0; i < 2; i++) {
         DSGlassButton *b = [DSGlassButton buttonWithType:UIButtonTypeCustom];
         b.tag = (NSInteger)i;
         b.backgroundColor = UIColor.clearColor;
@@ -1618,26 +1528,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     _botsSwitch.on = loadBoolDefault(kDSFFEspShowBotsKey, YES);
     _skeletonSwitch.on = loadBoolDefault(kDSFFEspSkeletonKey, YES);
     _weaponSwitch.on = loadBoolDefault(kDSFFEspWeaponKey, YES);
-    _aimTouchSwitch.on = loadBoolDefault(kDSFFAimTouchKey, NO);
-    _showFovSwitch.on = loadBoolDefault(kDSFFSilentShowFovKey, YES);
-    _showTouchSwitch.on = loadBoolDefault(kDSFFShowTouchKey, YES);
     _noRecoilSwitch.on = loadBoolDefault(kDSFFNoRecoilKey, NO);
     _streamerSwitch.on = loadBoolDefault(kDSFFStreamerModeKey, NO);
-
-    id storedFov = [defaults objectForKey:kDSFFSilentFovKey];
-    float fovVal = storedFov ? [storedFov floatValue] : 85.0f;
-    if (!isfinite(fovVal) || fovVal < 40.0f || fovVal > 280.0f) fovVal = 85.0f;
-    _fovSlider.value = fovVal;
-
-    id storedSpeed = [defaults objectForKey:kDSFFAimSpeedKey];
-    float speedVal = storedSpeed ? [storedSpeed floatValue] : 0.35f;
-    if (!isfinite(speedVal) || speedVal < 0.15f || speedVal > 1.00f) speedVal = 0.35f;
-    _speedSlider.value = speedVal;
-
-    id storedHeadRate = [defaults objectForKey:kDSFFHeadRateKey];
-    float headRateVal = storedHeadRate ? [storedHeadRate floatValue] : 40.0f;
-    if (!isfinite(headRateVal) || headRateVal < 0.0f || headRateVal > 100.0f) headRateVal = 40.0f;
-    _headRateSlider.value = headRateVal;
 
     id storedAnchorX = [defaults objectForKey:kDSFFMenuAnchorXKey];
     id storedAnchorY = [defaults objectForKey:kDSFFMenuAnchorYKey];
@@ -1739,18 +1631,14 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         NSArray<DSGlassSwitch *> *switches = @[
             self->_espSwitch, self->_boxSwitch, self->_lineSwitch, self->_skeletonSwitch,
             self->_healthSwitch, self->_nameDistSwitch, self->_weaponSwitch, self->_botsSwitch,
-            self->_aimTouchSwitch, self->_showFovSwitch, self->_showTouchSwitch, self->_noRecoilSwitch
+            self->_noRecoilSwitch
         ];
         for (DSGlassSwitch *sw in switches) {
             sw.onTintColor = accent;
             [sw setOn:sw.on animated:NO];
         }
-        [self->_speedSlider dsSetAccentColor:accent];
-        [self->_fovSlider dsSetAccentColor:accent];
-        [self->_headRateSlider dsSetAccentColor:accent];
         NSArray<DSCrystalCardView *> *cards = @[
             self->_espLeftCard, self->_espRightCard,
-            self->_aimLeftCard, self->_aimRightCard,
             self->_sysLeftCard, self->_sysRightCard
         ];
         for (DSCrystalCardView *card in cards) {
@@ -1883,19 +1771,9 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ds_ff_esp_set_show_bots(_botsSwitch.on);
     ds_ff_esp_set_skeleton(_skeletonSwitch.on);
     ds_ff_esp_set_weapon(_weaponSwitch.on);
-    int headRateInt = (int)lroundf(_headRateSlider.value);
-    ds_ff_aim_touch_set_enabled(_aimTouchSwitch.on);
-    ds_ff_show_touch_set_enabled(_showTouchSwitch.on);
     ds_ff_no_recoil_set_enabled(_noRecoilSwitch.on);
-    ds_ff_head_rate_set(headRateInt);
-    ds_ff_silent_show_fov_set_enabled(_showFovSwitch.on);
-    ds_ff_silent_set_fov(_fovSlider.value);
-    ds_ff_aim_speed_set(_speedSlider.value);
     ds_apply_streamer_mode(_streamerSwitch.on);
 
-    _speedValueLabel.text = [NSString stringWithFormat:@"%.0f%%", _speedSlider.value * 100.0f];
-    _fovValueLabel.text = [NSString stringWithFormat:@"%.0f", _fovSlider.value];
-    _headValueLabel.text = [NSString stringWithFormat:@"%d%%", headRateInt];
     [self dsUpdateQuickStreamerButton];
 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -1907,14 +1785,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [defaults setBool:_botsSwitch.on forKey:kDSFFEspShowBotsKey];
     [defaults setBool:_skeletonSwitch.on forKey:kDSFFEspSkeletonKey];
     [defaults setBool:_weaponSwitch.on forKey:kDSFFEspWeaponKey];
-    [defaults setBool:_aimTouchSwitch.on forKey:kDSFFAimTouchKey];
-    [defaults setBool:_showTouchSwitch.on forKey:kDSFFShowTouchKey];
     [defaults setBool:_noRecoilSwitch.on forKey:kDSFFNoRecoilKey];
-    [defaults setBool:_showFovSwitch.on forKey:kDSFFSilentShowFovKey];
     [defaults setBool:_streamerSwitch.on forKey:kDSFFStreamerModeKey];
-    [defaults setFloat:_fovSlider.value forKey:kDSFFSilentFovKey];
-    [defaults setFloat:_speedSlider.value forKey:kDSFFAimSpeedKey];
-    [defaults setFloat:(float)headRateInt forKey:kDSFFHeadRateKey];
 }
 
 - (void)dsSetExpanded:(BOOL)expanded {
@@ -2017,46 +1889,18 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         [self dsLayoutSwitchRows:_espLeftLabels switches:_espLeftSwitches dividers:_espLeftDividers inCard:_espLeftCard];
         [self dsLayoutSwitchRows:_espRightLabels switches:_espRightSwitches dividers:_espRightDividers inCard:_espRightCard];
     } else if (idx == 1) {
-        CGFloat leftW = floor((vw - gap) * 0.46);
-        CGFloat rightW = vw - gap - leftW;
-        _aimLeftCard.frame = CGRectMake(0.0, 0.0, leftW, vh);
-        _aimRightCard.frame = CGRectMake(leftW + gap, 0.0, rightW, vh);
-
-        CGFloat rTop = 28.0;
-        CGFloat rH = MAX(26.0, floor((vh - rTop - 8.0) / 4.0));
-        NSArray<UILabel *> *aLabels = @[_aimTouchLabel, _showFovLabel, _showTouchLabel, _noRecoilLabel];
-        NSArray<DSGlassSwitch *> *aSwitches = @[_aimTouchSwitch, _showFovSwitch, _showTouchSwitch, _noRecoilSwitch];
-        NSArray<UIView *> *aDivs = @[_aimRowDivider, _aimRowDivider2, _aimRowDivider3];
-        for (NSUInteger i = 0; i < 4; i++) {
-            CGFloat y = rTop + (CGFloat)i * rH;
-            aLabels[i].frame = CGRectMake(12.0, y, MAX(20.0, leftW - 70.0), rH);
-            aSwitches[i].frame = CGRectMake(leftW - 56.0, y + (rH - 24.0) * 0.5, 44.0, 24.0);
-            if (i < 3) {
-                aDivs[i].frame = CGRectMake(12.0, y + rH - 0.5, MAX(0.0, leftW - 24.0), 0.5);
-            }
-        }
-
-        CGFloat sTop = 32.0;
-        CGFloat sBlock = MAX(42.0, (vh - sTop - 8.0) / 3.0);
-        NSArray<UILabel *> *tLabels = @[_speedTitleLabel, _fovTitleLabel, _headTitleLabel];
-        NSArray<UILabel *> *vLabels = @[_speedValueLabel, _fovValueLabel, _headValueLabel];
-        NSArray<DSGlassSlider *> *sliders = @[_speedSlider, _fovSlider, _headRateSlider];
-        for (NSUInteger i = 0; i < 3; i++) {
-            CGFloat y = sTop + (CGFloat)i * sBlock;
-            tLabels[i].frame = CGRectMake(12.0, y, rightW * 0.60, 16.0);
-            vLabels[i].frame = CGRectMake(rightW * 0.60, y, rightW * 0.40 - 12.0, 16.0);
-            sliders[i].frame = CGRectMake(12.0, y + 18.0, MAX(20.0, rightW - 24.0), 22.0);
-        }
-    } else if (idx == 2) {
         CGFloat leftW = floor((vw - gap) * 0.48);
         CGFloat rightW = vw - gap - leftW;
         _sysLeftCard.frame = CGRectMake(0.0, 0.0, leftW, vh);
         _sysRightCard.frame = CGRectMake(leftW + gap, 0.0, rightW, vh);
 
-        _streamerLabel.frame = CGRectMake(12.0, 32.0, MAX(20.0, leftW - 70.0), 34.0);
-        _streamerSwitch.frame = CGRectMake(leftW - 56.0, 37.0, 44.0, 24.0);
-        _sysDivider.frame = CGRectMake(12.0, 72.0, MAX(0.0, leftW - 24.0), 0.5);
-        _streamerHintLabel.frame = CGRectMake(12.0, 78.0, MAX(20.0, leftW - 24.0), MAX(28.0, vh - 126.0));
+        _noRecoilLabel.frame = CGRectMake(12.0, 30.0, MAX(20.0, leftW - 70.0), 32.0);
+        _noRecoilSwitch.frame = CGRectMake(leftW - 56.0, 34.0, 44.0, 24.0);
+        _sysDivider.frame = CGRectMake(12.0, 62.5, MAX(0.0, leftW - 24.0), 0.5);
+        _streamerLabel.frame = CGRectMake(12.0, 63.0, MAX(20.0, leftW - 70.0), 32.0);
+        _streamerSwitch.frame = CGRectMake(leftW - 56.0, 67.0, 44.0, 24.0);
+        _sysDivider2.frame = CGRectMake(12.0, 95.5, MAX(0.0, leftW - 24.0), 0.5);
+        _streamerHintLabel.frame = CGRectMake(12.0, 98.0, MAX(20.0, leftW - 24.0), MAX(24.0, vh - 144.0));
         _resetButton.frame = CGRectMake(12.0, vh - 42.0, MAX(20.0, leftW - 24.0), 32.0);
 
         CGFloat pad = 10.0;
@@ -2198,11 +2042,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [self dsSyncSettingsToReader];
 }
 
-- (void)dsSliderChanged:(UISlider *)sender {
-    (void)sender;
-    [self dsSyncSettingsToReader];
-}
-
 - (void)dsThemeButtonTapped:(UIButton *)sender {
     [self dsApplyThemeIndex:sender.tag animated:YES];
 }
@@ -2217,14 +2056,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [_botsSwitch setOn:YES animated:YES];
     [_skeletonSwitch setOn:YES animated:YES];
     [_weaponSwitch setOn:YES animated:YES];
-    [_aimTouchSwitch setOn:NO animated:YES];
-    [_showFovSwitch setOn:YES animated:YES];
-    [_showTouchSwitch setOn:YES animated:YES];
     [_noRecoilSwitch setOn:NO animated:YES];
     [_streamerSwitch setOn:NO animated:YES];
-    [_fovSlider setValue:85.0f animated:YES];
-    [_speedSlider setValue:0.35f animated:YES];
-    [_headRateSlider setValue:40.0f animated:YES];
     [self dsApplyThemeIndex:0 animated:YES];
     [self dsSyncSettingsToReader];
 }
@@ -2486,8 +2319,6 @@ static CAShapeLayer *g_ffHealthBgLayer = nil;
 static CAShapeLayer *g_ffHealthHighLayer = nil;
 static CAShapeLayer *g_ffHealthMidLayer = nil;
 static CAShapeLayer *g_ffHealthLowLayer = nil;
-static CAShapeLayer *g_ffFovCircleLayer = nil;
-static CAShapeLayer *g_ffTouchIndicatorLayer = nil;
 static CATextLayer  *g_ffNameLabels[kDSFFMaxPlayers] = {};
 static CATextLayer  *g_ffWeaponLabels[kDSFFMaxPlayers] = {};
 static CATextLayer  *g_ffCounterLabel = nil;
@@ -2566,8 +2397,6 @@ static void ds_hosted_ff_hide_all(void) {
     if (g_ffHealthHighLayer) g_ffHealthHighLayer.path = NULL;
     if (g_ffHealthMidLayer) g_ffHealthMidLayer.path = NULL;
     if (g_ffHealthLowLayer) g_ffHealthLowLayer.path = NULL;
-    if (g_ffFovCircleLayer) g_ffFovCircleLayer.path = NULL;
-    if (g_ffTouchIndicatorLayer) g_ffTouchIndicatorLayer.path = NULL;
     for (int i = 0; i < kDSFFMaxPlayers; i++) {
         if (g_ffNameLabels[i] && !g_ffNameLabels[i].hidden) {
             g_ffNameLabels[i].hidden = YES;
@@ -2594,42 +2423,6 @@ static void ds_hosted_apply_ff(void) {
     if (width <= 0.0 || height <= 0.0) {
         ds_hosted_ff_hide_all();
         return;
-    }
-    ds_ff_set_viewport_size((float)width, (float)height);
-
-    // Draw Aim Touch FOV circle independently of ESP Master / enemy count.
-    if (g_ffFovCircleLayer) {
-        if (ds_ff_aim_touch_enabled() && ds_ff_silent_show_fov_enabled()) {
-            CGFloat radius = (CGFloat)ds_ff_silent_fov();
-            CGRect fovRect = CGRectMake(width * 0.5 - radius,
-                                        height * 0.5 - radius,
-                                        radius * 2.0, radius * 2.0);
-            CGPathRef fovPath = CGPathCreateWithEllipseInRect(fovRect, NULL);
-            g_ffFovCircleLayer.path = fovPath;
-            CGPathRelease(fovPath);
-        } else {
-            g_ffFovCircleLayer.path = NULL;
-        }
-    }
-
-    // Draw Show Touch simulated finger circle.
-    if (g_ffTouchIndicatorLayer) {
-        bool touchActive = false;
-        float touchU = 0.0f, touchV = 0.0f;
-        ds_ff_copy_touch_indicator(&touchActive, &touchU, &touchV);
-        if (touchActive && ds_ff_aim_touch_enabled() && ds_ff_show_touch_enabled()) {
-            CGFloat cx = (CGFloat)touchU * width;
-            CGFloat cy = (CGFloat)touchV * height;
-            CGFloat rOuter = 18.0;
-            CGFloat rInner = 4.0;
-            CGMutablePathRef tPath = CGPathCreateMutable();
-            CGPathAddEllipseInRect(tPath, NULL, CGRectMake(cx - rOuter, cy - rOuter, rOuter * 2.0, rOuter * 2.0));
-            CGPathAddEllipseInRect(tPath, NULL, CGRectMake(cx - rInner, cy - rInner, rInner * 2.0, rInner * 2.0));
-            g_ffTouchIndicatorLayer.path = tPath;
-            CGPathRelease(tPath);
-        } else {
-            g_ffTouchIndicatorLayer.path = NULL;
-        }
     }
 
     if (!ds_ff_esp_enabled()) {
@@ -3134,13 +2927,6 @@ static unsigned ds_hosted_overlay_setup_on_main(void) {
         NULL, [UIColor colorWithRed:1.0 green:0.80 blue:0.10 alpha:1.0].CGColor, 0.0, scale, noAnim);
     g_ffHealthLowLayer = ds_ff_make_shape_layer(
         NULL, [UIColor colorWithRed:1.0 green:0.20 blue:0.20 alpha:1.0].CGColor, 0.0, scale, noAnim);
-    g_ffFovCircleLayer = ds_ff_make_shape_layer(
-        [UIColor colorWithRed:0.15 green:0.95 blue:0.85 alpha:0.75].CGColor,
-        NULL, 1.25, scale, noAnim);
-    g_ffTouchIndicatorLayer = ds_ff_make_shape_layer(
-        [UIColor colorWithRed:1.0 green:0.65 blue:0.15 alpha:0.95].CGColor,
-        [UIColor colorWithRed:1.0 green:0.65 blue:0.15 alpha:0.22].CGColor,
-        2.0, scale, noAnim);
 
     for (int i = 0; i < kDSFFMaxPlayers; i++) {
         CATextLayer *label = [CATextLayer layer];
@@ -3350,8 +3136,6 @@ static void ds_hosted_overlay_stop(void) {
         g_ffHealthHighLayer = nil;
         g_ffHealthMidLayer = nil;
         g_ffHealthLowLayer = nil;
-        g_ffFovCircleLayer = nil;
-        g_ffTouchIndicatorLayer = nil;
         g_ffCounterLabel = nil;
         for (int i = 0; i < kDSFFMaxPlayers; i++) {
             g_ffNameLabels[i] = nil;
