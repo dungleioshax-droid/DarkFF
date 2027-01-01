@@ -904,6 +904,7 @@ static int ds_ff_copy_projected_players(DSFFProjectedPlayer out[kDSFFMaxPlayers]
                                         uint64_t *epochOut,
                                         int *totalEnemyCountOut);
 static void ds_ff_overlay_reset(void);
+#include "DSBridgeImGui.inc.mm"
 #include "DSBridgeESP.inc.mm"
 #include "DSBridgeFreeFire.inc.mm"
 
