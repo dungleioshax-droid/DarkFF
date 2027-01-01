@@ -728,8 +728,6 @@ static NSString * const kDSFFStreamerModeKey = @"ff_streamer_mode";
 static NSString * const kDSFFMenuThemeKey = @"ff_menu_theme";
 static BOOL g_dsStreamerMode = NO;
 static const double kDSHostedMenuLevel = 10000020.0;
-static const CGFloat kDSHostedMenuButtonSize = 28.0;
-static const CGFloat kDSHostedMenuSymbolSize = 13.0;
 
 static void ds_apply_layer_capture_hidden(CALayer *layer, BOOL hideFromCapture) {
     if (!layer) return;
