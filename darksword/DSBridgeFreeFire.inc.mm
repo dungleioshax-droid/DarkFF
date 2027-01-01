@@ -67,6 +67,11 @@ static const uint64_t kDSFFPlayerNickNameOffset = 0x508ULL;
 static const uint64_t kDSFFPlayerOriginalNickNameOffset = 0x510ULL;
 static const uint64_t kDSFFPlayerIsClientBotOffset = 0x518ULL;
 static const uint64_t kDSFFPlayerActiveWeaponOffset = 0x678ULL;
+static const uint64_t kDSFFPlayerInventoryMgrOffset = 0x7C0ULL;
+static const uint64_t kDSFFInvMgrItemDictOffset = 0x38ULL;
+static const uint64_t kDSFFInvMgrSlotsArrayOffset = 0x88ULL;
+static const uint64_t kDSFFInvMgrActiveSlotOffset = 0x98ULL;
+static const uint64_t kDSFFInvMgrItemOnHandOffset = 0xA0ULL;
 static const uint64_t kDSFFPlayerFallbackWeaponOffset = 0x1970ULL;
 static const uint64_t kDSFFWeaponItemIdOffset = 0x10ULL;
 static const uint64_t kDSFFWeaponNameStrOffset = 0x18ULL;
@@ -1577,54 +1582,184 @@ static void ds_ff_read_player_skeleton(uint64_t player,
     }
 }
 
+static bool ds_ff_read_weapon_obj_info(uint64_t weapon, uint32_t *outItemId,
+                                       char *outRaw, size_t outCap) {
+    if (!ds_ff_valid(weapon)) return false;
+    uint32_t wid = ds_ff_read_u32(weapon + kDSFFWeaponItemIdOffset, 0);
+    char raw[64] = {};
+    uint64_t namePtr = ds_ff_read_ptr(weapon + kDSFFWeaponNameStrOffset);
+    ds_ff_read_il2cpp_string(namePtr, raw, sizeof(raw));
+
+    uint64_t weaponData = ds_ff_read_ptr(weapon + kDSFFWeaponDataOffset);
+    if (ds_ff_valid(weaponData)) {
+        if (wid == 0) {
+            wid = ds_ff_read_u32(weaponData + kDSFFWeaponDataItemIdOffset, 0);
+        }
+        const uint64_t nameOffsets[3] = {
+            kDSFFWeaponDataName1Offset,
+            kDSFFWeaponDataName2Offset,
+            kDSFFWeaponDataName3Offset,
+        };
+        for (int i = 0; i < 3 && raw[0] == '\0'; i++) {
+            uint64_t sPtr = ds_ff_read_ptr(weaponData + nameOffsets[i]);
+            ds_ff_read_il2cpp_string(sPtr, raw, sizeof(raw));
+        }
+    }
+    if (outItemId) *outItemId = wid;
+    if (outRaw && outCap > 0) strlcpy(outRaw, raw, outCap);
+    return (wid != 0 || raw[0] != '\0');
+}
+
+static uint64_t ds_ff_find_weapon_in_inv_dict(uint64_t dictPtr, uint32_t targetId) {
+    if (!ds_ff_valid(dictPtr) || targetId == 0) return 0;
+    uint64_t entries = ds_ff_read_ptr(dictPtr + kDSFFDictEntriesOffset);
+    int32_t count = ds_ff_read_i32(dictPtr + kDSFFDictCountOffset, 0);
+    if (!ds_ff_valid(entries) || count <= 0) return 0;
+    if (count > 64) count = 64;
+    // Dictionary<uint, LGDPEFPFOBK> Entry layout: int hashCode(0), int next(4), uint key(8), pad(12), ptr value(16), stride=24
+    for (int i = 0; i < count; i++) {
+        uint64_t entryAddr = entries + kDSFFArrayDataOffset + (uint64_t)i * 24ULL;
+        int32_t hashCode = ds_ff_read_i32(entryAddr, -1);
+        if (hashCode < 0) continue;
+        uint32_t key = ds_ff_read_u32(entryAddr + 8ULL, 0);
+        if (key == targetId) {
+            uint64_t val = ds_ff_read_ptr(entryAddr + 16ULL);
+            if (ds_ff_valid(val)) return val;
+        }
+    }
+    return 0;
+}
+
 static void ds_ff_read_player_weapon(uint64_t player, uint64_t priPool,
                                      char *outBuf, size_t outCap) {
     if (!outBuf || outCap == 0) return;
     outBuf[0] = '\0';
 
-    // 0x1970 (CEMHJOIHAHH) holds the player's actual equipped weapon; 0x678 is ActiveUISightingWeapon.
-    uint64_t weapon = ds_ff_read_ptr(player + kDSFFPlayerFallbackWeaponOffset);
-    if (!ds_ff_valid(weapon)) {
-        weapon = ds_ff_read_ptr(player + kDSFFPlayerActiveWeaponOffset);
+    // 1. Server-replicated EPRI_PLAYER_ITEM_ON_HAND (index 4) is the ground truth for remote players.
+    uint32_t priItemId = 0;
+    if (ds_ff_valid(priPool)) {
+        int32_t priVal = 0;
+        if (ds_ff_read_pri_i32(priPool, kDSFFPriItemOnHandIndex, &priVal) && priVal > 0) {
+            priItemId = (uint32_t)priVal;
+        }
+    }
+    if (priItemId == kDSFFFistWeaponId) {
+        strlcpy(outBuf, "Fist", outCap);
+        return;
     }
 
-    char raw[64] = {};
+    uint64_t weapon = 0;
     uint32_t itemId = 0;
-    if (ds_ff_valid(weapon)) {
-        itemId = ds_ff_read_u32(weapon + kDSFFWeaponItemIdOffset, 0);
-        uint64_t namePtr = ds_ff_read_ptr(weapon + kDSFFWeaponNameStrOffset);
-        ds_ff_read_il2cpp_string(namePtr, raw, sizeof(raw));
+    char raw[64] = {};
 
-        uint64_t weaponData = ds_ff_read_ptr(weapon + kDSFFWeaponDataOffset);
-        if (ds_ff_valid(weaponData)) {
-            if (itemId == 0) {
-                itemId = ds_ff_read_u32(weaponData + kDSFFWeaponDataItemIdOffset, 0);
+    // 2. Read Player.OBLDMCJDNGE (InventoryManager at 0x7C0).
+    uint64_t invMgr = ds_ff_read_ptr(player + kDSFFPlayerInventoryMgrOffset);
+    if (ds_ff_valid(invMgr)) {
+        // 2a. Primary: HMFOKBKKIAP (ItemOnHand at 0xA0)
+        uint64_t onHand = ds_ff_read_ptr(invMgr + kDSFFInvMgrItemOnHandOffset);
+        if (ds_ff_valid(onHand)) {
+            uint32_t wid = 0;
+            char tmpRaw[64] = {};
+            if (ds_ff_read_weapon_obj_info(onHand, &wid, tmpRaw, sizeof(tmpRaw)) &&
+                (priItemId == 0 || wid == priItemId)) {
+                weapon = onHand;
+                itemId = wid;
+                strlcpy(raw, tmpRaw, sizeof(raw));
             }
-            const uint64_t nameOffsets[3] = {
-                kDSFFWeaponDataName1Offset,
-                kDSFFWeaponDataName2Offset,
-                kDSFFWeaponDataName3Offset,
-            };
-            for (int i = 0; i < 3 && raw[0] == '\0'; i++) {
-                uint64_t sPtr = ds_ff_read_ptr(weaponData + nameOffsets[i]);
-                ds_ff_read_il2cpp_string(sPtr, raw, sizeof(raw));
+        }
+
+        // 2b. Equipped slots array DNGAGPIMOCL (0x88) + active slot JDFFKMENPPE (0x98)
+        if (!weapon) {
+            uint64_t slotsArr = ds_ff_read_ptr(invMgr + kDSFFInvMgrSlotsArrayOffset);
+            if (ds_ff_valid(slotsArr)) {
+                int32_t arrLen = ds_ff_read_i32(slotsArr + kDSFFArrayLengthOffset, 0);
+                if (arrLen > 0 && arrLen <= 16) {
+                    int32_t activeSlot = ds_ff_read_i32(invMgr + kDSFFInvMgrActiveSlotOffset, -1);
+                    if (activeSlot >= 0 && activeSlot < arrLen) {
+                        uint64_t slotWpn = ds_ff_read_ptr(
+                            slotsArr + kDSFFArrayDataOffset + (uint64_t)activeSlot * 8ULL);
+                        uint32_t wid = 0;
+                        char tmpRaw[64] = {};
+                        if (ds_ff_read_weapon_obj_info(slotWpn, &wid, tmpRaw, sizeof(tmpRaw)) &&
+                            (priItemId == 0 || wid == priItemId)) {
+                            weapon = slotWpn;
+                            itemId = wid;
+                            strlcpy(raw, tmpRaw, sizeof(raw));
+                        }
+                    }
+                    if (!weapon && priItemId > 0) {
+                        for (int s = 0; s < arrLen; s++) {
+                            uint64_t slotWpn = ds_ff_read_ptr(
+                                slotsArr + kDSFFArrayDataOffset + (uint64_t)s * 8ULL);
+                            uint32_t wid = 0;
+                            char tmpRaw[64] = {};
+                            if (ds_ff_read_weapon_obj_info(slotWpn, &wid, tmpRaw, sizeof(tmpRaw)) &&
+                                wid == priItemId) {
+                                weapon = slotWpn;
+                                itemId = wid;
+                                strlcpy(raw, tmpRaw, sizeof(raw));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2c. Inventory dictionary NIGMEHLOIHA (0x38) lookup by priItemId
+        if (!weapon && priItemId > 0) {
+            uint64_t dictPtr = ds_ff_read_ptr(invMgr + kDSFFInvMgrItemDictOffset);
+            uint64_t dictWpn = ds_ff_find_weapon_in_inv_dict(dictPtr, priItemId);
+            if (ds_ff_valid(dictWpn)) {
+                uint32_t wid = 0;
+                char tmpRaw[64] = {};
+                if (ds_ff_read_weapon_obj_info(dictWpn, &wid, tmpRaw, sizeof(tmpRaw))) {
+                    weapon = dictWpn;
+                    itemId = wid ? wid : priItemId;
+                    strlcpy(raw, tmpRaw, sizeof(raw));
+                }
             }
         }
     }
-    if (itemId == 0 && ds_ff_valid(priPool)) {
-        int32_t priItem = 0;
-        if (ds_ff_read_pri_i32(priPool, kDSFFPriItemOnHandIndex, &priItem) && priItem > 0) {
-            itemId = (uint32_t)priItem;
+
+    // 3. Fallback to CEMHJOIHAHH (0x1970) / ActiveUISightingWeapon (0x678) only if matching priItemId
+    if (!weapon) {
+        const uint64_t fbOffsets[2] = {
+            kDSFFPlayerFallbackWeaponOffset,
+            kDSFFPlayerActiveWeaponOffset,
+        };
+        for (int i = 0; i < 2 && !weapon; i++) {
+            uint64_t fbWpn = ds_ff_read_ptr(player + fbOffsets[i]);
+            uint32_t wid = 0;
+            char tmpRaw[64] = {};
+            if (ds_ff_read_weapon_obj_info(fbWpn, &wid, tmpRaw, sizeof(tmpRaw)) &&
+                (priItemId == 0 || wid == priItemId)) {
+                weapon = fbWpn;
+                itemId = wid;
+                strlcpy(raw, tmpRaw, sizeof(raw));
+            }
         }
     }
+
+    if (itemId == 0) itemId = priItemId;
 
     if (raw[0] != '\0') {
         const char *clean = raw;
-        if (strncmp(clean, "WEAPON_", 7) == 0) clean += 7;
+        if (strncmp(clean, "T_ITEM_", 7) == 0) clean += 7;
+        else if (strncmp(clean, "WEAPON_", 7) == 0) clean += 7;
         else if (strncmp(clean, "Weapon_", 7) == 0) clean += 7;
         else if (strncmp(clean, "ITEM_", 5) == 0) clean += 5;
         else if (strncmp(clean, "Item_", 5) == 0) clean += 5;
-        strlcpy(outBuf, clean, outCap);
+        else if (strncmp(clean, "WPN_", 4) == 0) clean += 4;
+        else if (strncmp(clean, "GUN_", 4) == 0) clean += 4;
+        else if (strncmp(clean, "Gun_", 4) == 0) clean += 4;
+        char trimmed[64] = {};
+        strlcpy(trimmed, clean, sizeof(trimmed));
+        size_t len = strlen(trimmed);
+        if (len > 5 && strcasecmp(trimmed + len - 5, "_NAME") == 0) {
+            trimmed[len - 5] = '\0';
+        }
+        strlcpy(outBuf, trimmed, outCap);
         return;
     }
 
