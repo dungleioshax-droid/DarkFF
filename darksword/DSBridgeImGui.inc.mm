@@ -3,11 +3,11 @@
 #include <algorithm>
 #include <float.h>
 
+#ifndef IMGUI_DEFINE_MATH_OPERATORS
+#define IMGUI_DEFINE_MATH_OPERATORS
+#endif
 #ifndef IMGUI_DISABLE_OBSOLETE_FUNCTIONS
 #define IMGUI_DISABLE_OBSOLETE_FUNCTIONS
-#endif
-#ifndef IMGUI_DISABLE_DEFAULT_FILE_FUNCTIONS
-#define IMGUI_DISABLE_DEFAULT_FILE_FUNCTIONS
 #endif
 
 #pragma clang diagnostic push
