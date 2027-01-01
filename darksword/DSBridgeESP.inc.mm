@@ -766,13 +766,15 @@ static void ds_apply_streamer_mode(BOOL enabled);
 - (BOOL)_shouldCreateContextAsSecure { return YES; }
 - (BOOL)keepContextInBackground { return YES; }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    (void)event;
-    SEL acceptSel = NSSelectorFromString(@"dsHitViewForWindowPoint:");
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (!hit || hit == self || hit == self.rootViewController.view) return nil;
+    SEL acceptSel = NSSelectorFromString(@"dsShouldAcceptHitView:");
     if ([self.rootViewController respondsToSelector:acceptSel]) {
-        return ((UIView * (*)(id, SEL, CGPoint))objc_msgSend)(self.rootViewController,
-                                                              acceptSel, point);
+        BOOL accepted = ((BOOL (*)(id, SEL, UIView *))objc_msgSend)(self.rootViewController,
+                                                                    acceptSel, hit);
+        if (!accepted) return nil;
     }
-    return nil;
+    return hit;
 }
 @end
 
@@ -800,7 +802,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 - (void)dsApplyOrientation;
 - (void)dsRefreshStatus;
 - (void)dsDestroyImGui;
-- (UIView *)dsHitViewForWindowPoint:(CGPoint)windowPoint;
+- (BOOL)dsShouldAcceptHitView:(UIView *)hitView;
 - (void)dsTouchBeganAt:(CGPoint)pt;
 - (void)dsTouchMovedAt:(CGPoint)pt;
 - (void)dsTouchEndedAt:(CGPoint)pt;
@@ -830,7 +832,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 @end
 
 @implementation DSESPMenuViewController {
-    DSImGuiTouchView *_contentView;
+    UIView *_contentView;
+    DSImGuiTouchView *_renderView;
     DSImGuiSoftCanvas _imgui;
 
     BOOL _optEsp;
@@ -844,7 +847,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     BOOL _optNoRecoil;
     BOOL _optStreamer;
     NSInteger _activeThemeIdx;
-    NSInteger _activeTab;
 
     BOOL _panelVisible;
     BOOL _hasAppliedOrientation;
@@ -853,14 +855,18 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     BOOL _hasPanelAnchor;
     CGPoint _buttonAnchorUnit;
     CGPoint _panelAnchorUnit;
+
     BOOL _draggingToggle;
     BOOL _toggleMoved;
-    CGPoint _toggleTouchStart;
+    CGPoint _toggleTouchStartInContent;
     CGPoint _toggleDragStartAnchor;
+
+    BOOL _draggingPanel;
+    CGPoint _panelTouchStartInContent;
+    CGPoint _panelDragStartAnchor;
 
     CGRect _toggleRect;
     CGRect _panelRect;
-    BOOL _panelPosInitialized;
     char _statusText[128];
     double _lastStatusRenderAt;
 }
@@ -871,20 +877,28 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     root.opaque = NO;
     self.view = root;
 
-    _contentView = [[DSImGuiTouchView alloc] initWithFrame:root.bounds];
-    _contentView.owner = self;
+    // _contentView has NO layer.contents and clearColor, so WindowServer passes
+    // all touches outside _renderView straight through to the game.
+    _contentView = [[UIView alloc] initWithFrame:root.bounds];
     _contentView.backgroundColor = UIColor.clearColor;
     _contentView.opaque = NO;
-    _contentView.multipleTouchEnabled = NO;
     [root addSubview:_contentView];
 
+    _renderView = [[DSImGuiTouchView alloc] initWithFrame:CGRectMake(20.0, 58.0, 36.0, 36.0)];
+    _renderView.owner = self;
+    _renderView.backgroundColor = UIColor.clearColor;
+    _renderView.opaque = NO;
+    _renderView.multipleTouchEnabled = NO;
+    [_contentView addSubview:_renderView];
+
     strlcpy(_statusText, "External HUD", sizeof(_statusText));
-    _imgui.init(2.0f, 14.0f);
+    _imgui.init(2.0f, 14.5f);
 
     [self dsLoadSettings];
     [self dsApplyThemeStyle:_activeThemeIdx];
     [self dsSyncSettingsToReader];
     [self dsApplyOrientation];
+    [self dsLayoutRenderView];
     [self dsRenderMenu];
 }
 
@@ -892,8 +906,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 
 - (void)dsDestroyImGui {
     _imgui.destroy();
-    if (_contentView) {
-        _contentView.layer.contents = nil;
+    if (_renderView) {
+        _renderView.layer.contents = nil;
     }
 }
 
@@ -1000,12 +1014,12 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     ImVec4 accDim = ImVec4(acc.x, acc.y, acc.z, 0.42f);
     ImVec4 accMid = ImVec4(acc.x, acc.y, acc.z, 0.72f);
 
-    s.Colors[ImGuiCol_WindowBg]         = ImVec4(0.07f, 0.09f, 0.14f, 0.90f);
+    s.Colors[ImGuiCol_WindowBg]         = ImVec4(0.07f, 0.09f, 0.14f, 0.92f);
     s.Colors[ImGuiCol_ChildBg]          = ImVec4(1.00f, 1.00f, 1.00f, 0.05f);
-    s.Colors[ImGuiCol_Border]           = ImVec4(acc.x, acc.y, acc.z, 0.45f);
-    s.Colors[ImGuiCol_TitleBg]          = ImVec4(0.06f, 0.08f, 0.13f, 0.95f);
+    s.Colors[ImGuiCol_Border]           = ImVec4(acc.x, acc.y, acc.z, 0.50f);
+    s.Colors[ImGuiCol_TitleBg]          = ImVec4(0.06f, 0.08f, 0.13f, 0.96f);
     s.Colors[ImGuiCol_TitleBgActive]    = ImVec4(0.09f, 0.12f, 0.20f, 0.98f);
-    s.Colors[ImGuiCol_FrameBg]          = ImVec4(1.00f, 1.00f, 1.00f, 0.11f);
+    s.Colors[ImGuiCol_FrameBg]          = ImVec4(1.00f, 1.00f, 1.00f, 0.12f);
     s.Colors[ImGuiCol_FrameBgHovered]   = accDim;
     s.Colors[ImGuiCol_FrameBgActive]    = accMid;
     s.Colors[ImGuiCol_CheckMark]        = acc;
@@ -1021,75 +1035,70 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     s.Colors[ImGuiCol_Text]             = ImVec4(0.96f, 0.98f, 1.00f, 1.00f);
 }
 
-- (void)dsUpdateToggleRect {
-    CGFloat bw = CGRectGetWidth(_contentView.bounds);
-    CGFloat bh = CGRectGetHeight(_contentView.bounds);
-    if (bw < 10.0 || bh < 10.0) return;
-    CGFloat sz = 36.0;
-    CGFloat half = sz * 0.5;
-    CGPoint anchor = _hasButtonAnchor
-        ? CGPointMake(_buttonAnchorUnit.x * bw, _buttonAnchorUnit.y * bh)
-        : CGPointMake(20.0 + half, 58.0 + half);
-    anchor.x = MIN(MAX(anchor.x, half + 6.0), bw - half - 6.0);
-    anchor.y = MIN(MAX(anchor.y, half + 6.0), bh - half - 6.0);
-    _buttonAnchorUnit = CGPointMake(anchor.x / bw, anchor.y / bh);
-    _toggleRect = CGRectMake(anchor.x - half, anchor.y - half, sz, sz);
-}
-
-- (void)dsRenderMenu {
-    if (!_imgui.ctx || !_contentView) return;
+- (void)dsLayoutRenderView {
     CGFloat bw = CGRectGetWidth(_contentView.bounds);
     CGFloat bh = CGRectGetHeight(_contentView.bounds);
     if (bw < 16.0 || bh < 16.0) return;
 
-    [self dsUpdateToggleRect];
-    _imgui.beginFrame((float)bw, (float)bh);
+    CGFloat sz = 36.0;
+    CGFloat half = sz * 0.5;
+    CGPoint bAnchor = _hasButtonAnchor
+        ? CGPointMake(_buttonAnchorUnit.x * bw, _buttonAnchorUnit.y * bh)
+        : CGPointMake(20.0 + half, 58.0 + half);
+    bAnchor.x = MIN(MAX(bAnchor.x, half + 6.0), bw - half - 6.0);
+    bAnchor.y = MIN(MAX(bAnchor.y, half + 6.0), bh - half - 6.0);
+    _buttonAnchorUnit = CGPointMake(bAnchor.x / bw, bAnchor.y / bh);
+    _toggleRect = CGRectMake(floor(bAnchor.x - half), floor(bAnchor.y - half), sz, sz);
+
+    CGFloat winW = (bw >= bh) ? MIN((CGFloat)430.0, MAX((CGFloat)320.0, bw - 28.0))
+                              : MIN((CGFloat)340.0, MAX((CGFloat)280.0, bw - 20.0));
+    CGFloat winH = (bw >= bh) ? MIN((CGFloat)272.0, MAX((CGFloat)230.0, bh - 20.0))
+                              : MIN((CGFloat)304.0, MAX((CGFloat)250.0, bh - 40.0));
+    CGPoint pAnchor = _hasPanelAnchor
+        ? CGPointMake(_panelAnchorUnit.x * bw, _panelAnchorUnit.y * bh)
+        : CGPointMake(bw * 0.5, bh * 0.5);
+    pAnchor.x = MIN(MAX(pAnchor.x, winW * 0.5 + 8.0), bw - winW * 0.5 - 8.0);
+    pAnchor.y = MIN(MAX(pAnchor.y, winH * 0.5 + 8.0), bh - winH * 0.5 - 8.0);
+    _panelAnchorUnit = CGPointMake(pAnchor.x / bw, pAnchor.y / bh);
+    _panelRect = CGRectMake(floor(pAnchor.x - winW * 0.5), floor(pAnchor.y - winH * 0.5), winW, winH);
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _renderView.frame = _panelVisible ? _panelRect : _toggleRect;
+    [CATransaction commit];
+}
+
+- (void)dsRenderMenu {
+    if (!_imgui.ctx || !_renderView) return;
+    CGFloat rw = CGRectGetWidth(_renderView.bounds);
+    CGFloat rh = CGRectGetHeight(_renderView.bounds);
+    if (rw < 8.0 || rh < 8.0) return;
+
+    _imgui.beginFrame((float)rw, (float)rh);
 
     ImVec4 acc = [self dsAccentColorForTheme:_activeThemeIdx];
     ImU32 accU32 = ImGui::ColorConvertFloat4ToU32(acc);
     bool changed = false;
+    bool closedNow = false;
 
     if (!_panelVisible) {
         ImDrawList *dl = ImGui::GetBackgroundDrawList();
-        ImVec2 pMin((float)CGRectGetMinX(_toggleRect), (float)CGRectGetMinY(_toggleRect));
-        ImVec2 pMax((float)CGRectGetMaxX(_toggleRect), (float)CGRectGetMaxY(_toggleRect));
-        ImVec2 center((pMin.x + pMax.x) * 0.5f, (pMin.y + pMax.y) * 0.5f);
-        float radius = (pMax.x - pMin.x) * 0.5f;
-        dl->AddCircleFilled(center, radius, IM_COL32(14, 18, 28, 215), 24);
-        dl->AddCircle(center, radius, accU32, 24, 1.8f);
+        ImVec2 center((float)rw * 0.5f, (float)rh * 0.5f);
+        float radius = fminf((float)rw, (float)rh) * 0.5f - 1.5f;
+        dl->AddCircleFilled(center, radius, IM_COL32(14, 18, 28, 225), 28);
+        dl->AddCircle(center, radius, accU32, 28, 1.8f);
         const char *tag = "DF";
         ImVec2 ts = ImGui::CalcTextSize(tag);
         dl->AddText(ImVec2(center.x - ts.x * 0.5f, center.y - ts.y * 0.5f),
-                    IM_COL32(255, 255, 255, 245), tag);
+                    IM_COL32(255, 255, 255, 250), tag);
     } else {
-        float winW = (bw >= bh) ? fminf(430.0f, fmaxf(320.0f, (float)bw - 28.0f))
-                                : fminf(340.0f, fmaxf(280.0f, (float)bw - 20.0f));
-        float winH = (bw >= bh) ? fminf(268.0f, fmaxf(228.0f, (float)bh - 20.0f))
-                                : fminf(300.0f, fmaxf(248.0f, (float)bh - 40.0f));
-        if (!_panelPosInitialized) {
-            float px = _hasPanelAnchor
-                ? ((float)_panelAnchorUnit.x * (float)bw - winW * 0.5f)
-                : (((float)bw - winW) * 0.5f);
-            float py = _hasPanelAnchor
-                ? ((float)_panelAnchorUnit.y * (float)bh - winH * 0.5f)
-                : (((float)bh - winH) * 0.5f);
-            px = fminf(fmaxf(px, 8.0f), fmaxf(8.0f, (float)bw - winW - 8.0f));
-            py = fminf(fmaxf(py, 8.0f), fmaxf(8.0f, (float)bh - winH - 8.0f));
-            ImGui::SetNextWindowPos(ImVec2(px, py), ImGuiCond_Always);
-            _panelPosInitialized = YES;
-        }
-        ImGui::SetNextWindowSize(ImVec2(winW, winH), ImGuiCond_Always);
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2((float)rw, (float)rh), ImGuiCond_Always);
 
         bool keepOpen = true;
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
-                                 ImGuiWindowFlags_NoSavedSettings;
+                                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
         if (ImGui::Begin("DarkFF  |  ImGui", &keepOpen, flags)) {
-            ImVec2 wp = ImGui::GetWindowPos();
-            ImVec2 ws = ImGui::GetWindowSize();
-            _panelRect = CGRectMake(wp.x, wp.y, ws.x, ws.y);
-            _panelAnchorUnit = CGPointMake((wp.x + ws.x * 0.5f) / bw, (wp.y + ws.y * 0.5f) / bh);
-            _hasPanelAnchor = YES;
-
             bool attached = (strstr(_statusText, "PID:") != nullptr);
             ImGui::TextColored(attached ? ImVec4(0.25f, 0.94f, 0.65f, 1.0f)
                                         : ImVec4(1.00f, 0.72f, 0.25f, 1.0f),
@@ -1098,7 +1107,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 
             if (ImGui::BeginTabBar("##DarkFFTabs")) {
                 if (ImGui::BeginTabItem("  ESP  ")) {
-                    _activeTab = 0;
                     if (ImGui::BeginTable("##EspGrid", 2, ImGuiTableFlags_SizingStretchSame)) {
                         bool v;
                         ImGui::TableNextRow();
@@ -1130,7 +1138,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
                 }
 
                 if (ImGui::BeginTabItem("  Setting  ")) {
-                    _activeTab = 1;
                     bool v;
                     v = (bool)_optNoRecoil;
                     if (ImGui::Checkbox("No Recoil", &v)) { _optNoRecoil = v; changed = true; }
@@ -1143,12 +1150,13 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
                     static const char * const kThemeNames[6] = {
                         "Crystal", "Sakura", "Emerald", "Sunset", "Violet", "Frost"
                     };
+                    float btnW = ((float)rw - 44.0f) / 3.0f;
                     for (int i = 0; i < 6; i++) {
                         if (i > 0 && (i % 3) != 0) ImGui::SameLine();
                         ImVec4 tc = [self dsAccentColorForTheme:i];
                         ImGui::PushStyleColor(ImGuiCol_Button,
                             ImVec4(tc.x, tc.y, tc.z, (i == _activeThemeIdx) ? 0.85f : 0.30f));
-                        if (ImGui::Button(kThemeNames[i], ImVec2(115.0f, 26.0f))) {
+                        if (ImGui::Button(kThemeNames[i], ImVec2(btnW, 26.0f))) {
                             [self dsApplyThemeStyle:i];
                             changed = true;
                         }
@@ -1156,7 +1164,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
                     }
 
                     ImGui::Spacing();
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.24f, 0.32f, 0.75f));
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.24f, 0.32f, 0.78f));
                     if (ImGui::Button("Reset All Settings", ImVec2(-1.0f, 28.0f))) {
                         _optEsp = YES; _optBox = YES; _optLine = YES; _optSkeleton = YES;
                         _optHealth = YES; _optNameDist = YES; _optWeapon = YES; _optBots = YES;
@@ -1173,34 +1181,17 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         ImGui::End();
 
         if (!keepOpen) {
-            _panelVisible = NO;
-            g_hostedMenuExpanded = NO;
-            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-            [defaults setDouble:_panelAnchorUnit.x forKey:kDSFFMenuPanelXKey];
-            [defaults setDouble:_panelAnchorUnit.y forKey:kDSFFMenuPanelYKey];
+            closedNow = true;
         }
     }
 
-    _imgui.endFrameToLayer(_contentView.layer);
+    _imgui.endFrameToLayer(_renderView.layer);
 
     if (changed) {
         [self dsSyncSettingsToReader];
     }
-    if (!_panelVisible && !_draggingToggle && CGRectGetWidth(_panelRect) > 0.0) {
-        _panelRect = CGRectZero;
-        _imgui.beginFrame((float)bw, (float)bh);
-        ImDrawList *dl = ImGui::GetBackgroundDrawList();
-        ImVec2 pMin((float)CGRectGetMinX(_toggleRect), (float)CGRectGetMinY(_toggleRect));
-        ImVec2 pMax((float)CGRectGetMaxX(_toggleRect), (float)CGRectGetMaxY(_toggleRect));
-        ImVec2 center((pMin.x + pMax.x) * 0.5f, (pMin.y + pMax.y) * 0.5f);
-        float radius = (pMax.x - pMin.x) * 0.5f;
-        dl->AddCircleFilled(center, radius, IM_COL32(14, 18, 28, 215), 24);
-        dl->AddCircle(center, radius, accU32, 24, 1.8f);
-        const char *tag = "DF";
-        ImVec2 ts = ImGui::CalcTextSize(tag);
-        dl->AddText(ImVec2(center.x - ts.x * 0.5f, center.y - ts.y * 0.5f),
-                    IM_COL32(255, 255, 255, 245), tag);
-        _imgui.endFrameToLayer(_contentView.layer);
+    if (closedNow) {
+        [self dsSetExpanded:NO];
     }
 }
 
@@ -1208,8 +1199,16 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     if (!_panelVisible) {
         _draggingToggle = YES;
         _toggleMoved = NO;
-        _toggleTouchStart = pt;
+        _toggleTouchStartInContent = [_contentView convertPoint:pt fromView:_renderView];
         _toggleDragStartAnchor = CGPointMake(CGRectGetMidX(_toggleRect), CGRectGetMidY(_toggleRect));
+        return;
+    }
+    // Drag panel by title bar (excluding top-right close button X).
+    CGFloat rw = CGRectGetWidth(_renderView.bounds);
+    if (pt.y <= 30.0 && pt.x < rw - 36.0) {
+        _draggingPanel = YES;
+        _panelTouchStartInContent = [_contentView convertPoint:pt fromView:_renderView];
+        _panelDragStartAnchor = CGPointMake(CGRectGetMidX(_panelRect), CGRectGetMidY(_panelRect));
         return;
     }
     if (!_imgui.ctx) return;
@@ -1218,24 +1217,36 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     io.AddMousePosEvent((float)pt.x, (float)pt.y);
     io.AddMouseButtonEvent(0, true);
     [self dsRenderMenu];
-    [self dsRenderMenu];
 }
 
 - (void)dsTouchMovedAt:(CGPoint)pt {
     if (!_panelVisible) {
         if (!_draggingToggle) return;
-        CGFloat dx = pt.x - _toggleTouchStart.x;
-        CGFloat dy = pt.y - _toggleTouchStart.y;
+        CGPoint cur = [_contentView convertPoint:pt fromView:_renderView];
+        CGFloat dx = cur.x - _toggleTouchStartInContent.x;
+        CGFloat dy = cur.y - _toggleTouchStartInContent.y;
         if (fabs(dx) > 5.0 || fabs(dy) > 5.0) _toggleMoved = YES;
         CGFloat bw = CGRectGetWidth(_contentView.bounds);
         CGFloat bh = CGRectGetHeight(_contentView.bounds);
         if (bw > 10.0 && bh > 10.0) {
-            CGFloat half = 18.0;
-            CGFloat nx = MIN(MAX(_toggleDragStartAnchor.x + dx, half + 6.0), bw - half - 6.0);
-            CGFloat ny = MIN(MAX(_toggleDragStartAnchor.y + dy, half + 6.0), bh - half - 6.0);
-            _buttonAnchorUnit = CGPointMake(nx / bw, ny / bh);
+            _buttonAnchorUnit = CGPointMake((_toggleDragStartAnchor.x + dx) / bw,
+                                            (_toggleDragStartAnchor.y + dy) / bh);
             _hasButtonAnchor = YES;
-            [self dsRenderMenu];
+            [self dsLayoutRenderView];
+        }
+        return;
+    }
+    if (_draggingPanel) {
+        CGPoint cur = [_contentView convertPoint:pt fromView:_renderView];
+        CGFloat dx = cur.x - _panelTouchStartInContent.x;
+        CGFloat dy = cur.y - _panelTouchStartInContent.y;
+        CGFloat bw = CGRectGetWidth(_contentView.bounds);
+        CGFloat bh = CGRectGetHeight(_contentView.bounds);
+        if (bw > 10.0 && bh > 10.0) {
+            _panelAnchorUnit = CGPointMake((_panelDragStartAnchor.x + dx) / bw,
+                                           (_panelDragStartAnchor.y + dy) / bh);
+            _hasPanelAnchor = YES;
+            [self dsLayoutRenderView];
         }
         return;
     }
@@ -1261,6 +1272,13 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         }
         return;
     }
+    if (_draggingPanel) {
+        _draggingPanel = NO;
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        [defaults setDouble:_panelAnchorUnit.x forKey:kDSFFMenuPanelXKey];
+        [defaults setDouble:_panelAnchorUnit.y forKey:kDSFFMenuPanelYKey];
+        return;
+    }
     if (!_imgui.ctx) return;
     ImGui::SetCurrentContext(_imgui.ctx);
     ImGuiIO &io = ImGui::GetIO();
@@ -1274,10 +1292,12 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
 - (void)dsSetExpanded:(BOOL)expanded {
     g_hostedMenuExpanded = expanded;
     _panelVisible = expanded;
+    _draggingToggle = NO;
+    _draggingPanel = NO;
     if (expanded) {
-        _panelPosInitialized = NO;
         ds_ff_copy_status(_statusText, sizeof(_statusText));
     }
+    [self dsLayoutRenderView];
     [self dsRenderMenu];
 }
 
@@ -1291,7 +1311,6 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     }
     _hasAppliedOrientation = YES;
     _appliedOrientation = orientation;
-    _panelPosInitialized = NO;
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -1306,6 +1325,7 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
         _contentView.transform = CGAffineTransformIdentity;
     }
     [CATransaction commit];
+    [self dsLayoutRenderView];
     [self dsRenderMenu];
 }
 
@@ -1322,13 +1342,8 @@ static void ds_hosted_menu_set_expanded(BOOL expanded);
     [self dsRenderMenu];
 }
 
-- (UIView *)dsHitViewForWindowPoint:(CGPoint)windowPoint {
-    if (!_contentView || !g_hostedMenuWindow) return nil;
-    CGPoint pt = [_contentView convertPoint:windowPoint fromView:g_hostedMenuWindow];
-    if (!_panelVisible) {
-        return CGRectContainsPoint(CGRectInset(_toggleRect, -6.0, -6.0), pt) ? _contentView : nil;
-    }
-    return CGRectContainsPoint(_panelRect, pt) ? _contentView : nil;
+- (BOOL)dsShouldAcceptHitView:(UIView *)hitView {
+    return (hitView == _renderView);
 }
 
 @end

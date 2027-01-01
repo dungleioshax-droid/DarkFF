@@ -46,12 +46,35 @@ struct DSImGuiSoftCanvas {
         io.BackendPlatformName = "DarkFF-iOS";
         io.BackendRendererName = "DarkFF-SoftCG";
         io.ConfigFlags |= ImGuiConfigFlags_IsTouchScreen;
+        io.ConfigInputTrickleEventQueue = false;
 
         ImFontConfig cfg;
-        cfg.SizePixels = fontSizePx;
-        cfg.OversampleH = 1;
-        cfg.OversampleV = 1;
-        io.Fonts->AddFontDefault(&cfg);
+        cfg.OversampleH = 2;
+        cfg.OversampleV = 2;
+        cfg.PixelSnapH = true;
+        cfg.RasterizerMultiply = 1.15f;
+
+        float nativePx = fontSizePx * scale;
+        static const char * const kSystemFonts[] = {
+            "/System/Library/Fonts/CoreUI/SFUI.ttf",
+            "/System/Library/Fonts/Core/HelveticaNeue.ttc",
+            "/System/Library/Fonts/Core/AvenirNext.ttc",
+            "/System/Library/Fonts/Core/Arial.ttf",
+            "/System/Library/Fonts/Core/PingFang.ttc",
+        };
+        ImFont *loadedFont = nullptr;
+        for (size_t i = 0; i < sizeof(kSystemFonts) / sizeof(kSystemFonts[0]); i++) {
+            if (access(kSystemFonts[i], R_OK) == 0) {
+                loadedFont = io.Fonts->AddFontFromFileTTF(
+                    kSystemFonts[i], nativePx, &cfg, io.Fonts->GetGlyphRangesDefault());
+                if (loadedFont) break;
+            }
+        }
+        if (!loadedFont) {
+            cfg.SizePixels = nativePx;
+            io.Fonts->AddFontDefault(&cfg);
+        }
+        io.FontGlobalScale = 1.0f / scale;
         io.Fonts->GetTexDataAsAlpha8(&atlasAlpha, &atlasW, &atlasH);
         io.Fonts->SetTexID((ImTextureID)(uintptr_t)1);
 
