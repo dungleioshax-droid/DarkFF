@@ -1658,8 +1658,8 @@ static void ds_hosted_apply_ff(void) {
             int segs = (p.boneSegCount < kDSFFMaxBoneSegments) ? p.boneSegCount : kDSFFMaxBoneSegments;
             for (int s = 0; s < segs; s++) {
                 const DSFFBoneSeg &seg = p.boneSegs[s];
-                dl->AddLine(ImVec2(seg.u0 * (float)width, seg.v0 * (float)height),
-                            ImVec2(seg.u1 * (float)width, seg.v1 * (float)height),
+                dl->AddLine(ImVec2(seg.u1 * (float)width, seg.v1 * (float)height),
+                            ImVec2(seg.u2 * (float)width, seg.v2 * (float)height),
                             skelCol, 1.3f);
             }
             if (p.hasSkelHead) {
